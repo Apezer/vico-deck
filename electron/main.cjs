@@ -5,6 +5,7 @@ const fsp = require("node:fs/promises");
 const path = require("path");
 const { promisify } = require("node:util");
 const defaultProfiles = require("../shared/default-profiles.json");
+const { normalizeProfileInputs } = require("./profile-config.cjs");
 const {
   getHooksState,
   installHooks,
@@ -73,7 +74,7 @@ const DEFAULT_SPEECH_SHORTCUT = "CommandOrControl+Alt+I";
 if (!hasSingleInstanceLock) app.quit();
 
 const defaults = {
-  schemaVersion: 3,
+  schemaVersion: 5,
   startAtLogin: false,
   minimizeToTray: true,
   closeToTray: true,
@@ -97,7 +98,9 @@ function readConfig() {
   try {
     const saved = JSON.parse(fs.readFileSync(configPath(), "utf8"));
     if (saved.schemaVersion >= 2 && saved.profiles?.length === 5) {
-      const profiles = structuredClone(saved.profiles);
+      const profiles = normalizeProfileInputs(saved.profiles, defaultProfiles, {
+        replaceTemporaryPlayPause:saved.schemaVersion === 4
+      });
 
       // 早期五预设迁移会将 P5 标记为“旧配置”。该名称只是迁移提示，
       // 不应永久显示为预设名称；保留用户原有按键内容，仅恢复默认名称。
@@ -127,6 +130,8 @@ function readConfig() {
     }
     return {
       ...migrated,
+      schemaVersion: defaults.schemaVersion,
+      profiles: normalizeProfileInputs(migrated.profiles, defaultProfiles),
       startAtLogin: saved.startAtLogin ?? migrated.startAtLogin,
       minimizeToTray: saved.minimizeToTray ?? migrated.minimizeToTray,
       closeToTray: saved.closeToTray ?? migrated.closeToTray,

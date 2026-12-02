@@ -1,7 +1,7 @@
 # Vico 语音传输协议
 
-键盘上的 INMP441 使用 16 kHz、16-bit、单声道 PCM。旋钮按下开始录音，松开
-停止。USB 使用 32 KB 内部 RAM 环形缓冲，BLE 使用 512 KB PSRAM 环形缓冲，
+键盘上的 INMP441 使用 16 kHz、16-bit、单声道 PCM。配置为“按住说话”的按键或旋钮按下开始录音，松开
+停止。USB 和 BLE 共用 512 KB PSRAM 环形缓冲，
 采样期间同时经 USB Vendor HID 或 Vico BLE GATT TX 特征发送。语音会话独占设备
 数据通道，普通按键、OLED 数字孪生、RGB、预设和状态同步会在结束包发出后恢复。
 

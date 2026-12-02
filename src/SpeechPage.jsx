@@ -153,7 +153,7 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
     if (deviceEvent.type === "recording") {
       setError("");
       setProgress(0);
-      setStatus(`正在录音，松开旋钮后发送（最长 ${deviceEvent.maxSeconds} 秒）`);
+      setStatus(`正在录音，松开语音按键后发送（最长 ${deviceEvent.maxSeconds} 秒）`);
       return;
     }
     if (deviceEvent.type === "transfer") {

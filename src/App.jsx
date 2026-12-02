@@ -37,7 +37,7 @@ import musicCatGifUrl from "./assets/gif-examples/music-cat.gif?url";
 const HELP_URL = "http://vico.zheng2005.xyz/manual.html";
 
 const fallbackConfig = {
-  schemaVersion: 3,
+  schemaVersion: 5,
   startAtLogin: false, minimizeToTray: true, closeToTray: true,
   autoConnect: true, autoConnectIntervalSeconds: 30, lastTransport: null,
   speechShortcut: "CommandOrControl+Alt+I",
@@ -66,6 +66,9 @@ const actionGroups = [
     ["media", "PREVIOUS_TRACK", "上一曲"], ["media", "PLAY_PAUSE", "播放 / 暂停"],
     ["media", "NEXT_TRACK", "下一曲"], ["media", "STOP", "停止"], ["media", "VOLUME_UP", "音量 +"],
     ["media", "VOLUME_DOWN", "音量 -"], ["media", "MUTE", "静音"]
+  ]},
+  { label: "语音输入", options: [
+    ["voice", "PUSH_TO_TALK", "按住说话"]
   ]},
   { label: "应用与网页", options: [
     ["media", "CALCULATOR", "计算器"], ["system", "FILE_EXPLORER", "文件资源管理器"],
@@ -302,7 +305,7 @@ function DeviceHero({ connected, mode, batteryPercent, connecting, onOpenConnect
     <div>
       <div className="eyebrow"><span className="live-dot"/> VICO 8 · ESP32-S3</div>
       <h1>让每一次触发，<br/><em>都恰到好处。</em></h1>
-      <p>8 个可编程按键与一块属于你的 OLED。<br/>为常用动作创建更短、更自然的路径。</p>
+      <p>8 个可编程按键、可配置旋钮与一块属于你的 OLED。<br/>为常用动作创建更短、更自然的路径。</p>
       {!connected && !connecting && <button className="hero-connect" onClick={onOpenConnection}><Power size={17}/>连接 Vico Keyboard</button>}
     </div>
     <div className="device-visual">
@@ -325,6 +328,7 @@ function DeviceHero({ connected, mode, batteryPercent, connecting, onOpenConnect
 }
 
 function KeyActionIcon({ type, value }) {
+  if (type === "voice") return <Mic/>;
   if (value === "CALCULATOR") return <Calculator/>;
   if (value === "FILE_EXPLORER" || value === "LOCAL_BROWSER") return <FolderOpen/>;
   if (value === "EMAIL_READER") return <Mail/>;
@@ -376,7 +380,7 @@ function KeyEditor({ mapping, onClose, onChange }) {
 
   return <div className="drawer-backdrop" onMouseDown={onClose}>
     <aside className="drawer" onMouseDown={(e) => e.stopPropagation()}>
-      <div className="drawer-head"><div><span>KEY {mapping.key}</span><h2>设置按键功能</h2></div><button className="ghost square" onClick={onClose}><X size={20}/></button></div>
+      <div className="drawer-head"><div><span>{mapping.key === 9 ? "KNOB PRESS" : `KEY ${mapping.key}`}</span><h2>设置按键功能</h2></div><button className="ghost square" onClick={onClose}><X size={20}/></button></div>
       {actionGroups.map((group) => <section className="action-section" key={group.label}>
         <h3>{group.label}</h3>
         <div className="action-grid">{group.options.map(([type, value, label]) =>
@@ -416,6 +420,7 @@ function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, 
   const usbConnected = usbStatus.state === "connected";
   const bleConnected = bleStatus.state === "connected";
   const activeStatus = usbConnected ? usbStatus : bleStatus;
+  const knobMapping = profile.mappings.find((item) => item.key === 9);
   const changeMapping = (next) => {
     updateProfile({ ...profile, mappings: profile.mappings.map((m) => m.key === next.key ? next : m) });
     setSelected(next);
@@ -437,7 +442,9 @@ function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, 
             connected={usbConnected}
           />
         </div>
-        <div className="layout-knob"><div/><span>旋钮</span></div>
+        {knobMapping && <button type="button" className="layout-knob" onClick={() => setSelected(knobMapping)}>
+          <div/><span>旋钮按下</span><b>{knobMapping.label}</b><small>{knobMapping.value}</small>
+        </button>}
         {physicalKeySlots.map((slot) => {
           const mapping = profile.mappings.find((item) => item.key === slot.key);
           if (!mapping) return null;
@@ -889,7 +896,7 @@ function ProfilesPage({ config, status, syncing, onSelectProfile, onRenameProfil
                   }}
                 />
               : <h3>{p.name}</h3>}
-            <p>8 个按键 · P{i + 1} · {p.id === config.activeProfile ? "正在编辑" : "点击编辑"}</p>
+            <p>8 个按键 + 旋钮 · P{i + 1} · {p.id === config.activeProfile ? "正在编辑" : "点击编辑"}</p>
           </div>
           <ChevronDown className="profile-chevron"/>
         </div>

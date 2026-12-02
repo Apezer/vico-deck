@@ -1,8 +1,11 @@
 # Five-profile key protocol
 
 Vico Keyboard stores five complete profiles in ESP32 NVS. Each profile has
-eight compact key bindings. Configuration uses the USB Vendor HID interface;
+nine compact bindings: KEY1 through KEY8 followed by the encoder push button.
+Configuration uses the USB Vendor HID interface;
 the selected bindings continue to work in both USB and BLE keyboard modes.
+USB identity protocol version 4 and BLE profile protocol version 2 introduce
+the ninth binding and push-to-talk action.
 
 ## Binding format
 
@@ -10,7 +13,7 @@ Every binding is exactly five bytes:
 
 | Offset | Field | Values |
 |---:|---|---|
-| 0 | action | `0` none, `1` keyboard, `2` consumer, `3` Fn |
+| 0 | action | `0` none, `1` keyboard, `2` consumer, `3` Fn, `4` push-to-talk voice |
 | 1 | modifiers | bit 0 Ctrl, bit 1 Shift, bit 2 Alt, bit 3 GUI/Win |
 | 2 | Arduino keyboard keycode | ASCII or a supported special key |
 | 3 | consumer action low byte | internal media action ID |
@@ -34,8 +37,8 @@ the next command.
 | `PROFILE_ACTIVE_CHANGED` | `0x91` | Device-to-host event containing the active zero-based slot |
 | `COMMAND_ACK` | `0x90` | original command, result, slot, active slot |
 
-The CRC32 covers the 40 serialized binding bytes in KEY1-to-KEY8 order.
-Firmware writes nothing until all eight bindings and the CRC are valid. A
+The CRC32 covers the 45 serialized binding bytes in KEY1-to-KEY8 and encoder-button order.
+Firmware writes nothing until all nine bindings and the CRC are valid. A
 failed or interrupted transaction therefore leaves the previous NVS profile
 intact.
 
@@ -48,7 +51,8 @@ display `已同步` or `未同步` without rewriting flash.
 
 ## Local switching
 
-Hold a key mapped to Fn, then press KEY1 through KEY5 to select P1 through P5.
+Hold an input mapped to Fn, then use KEY1/KEY2/KEY3 for P1/P2/P3,
+KEY7 for P4, or KEY6 for P5. Fn + KEY5 advances the OLED page.
 The Fn source and selector are consumed by firmware and never sent to the host.
 The OLED briefly displays the newly active profile.
 

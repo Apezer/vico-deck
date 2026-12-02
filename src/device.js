@@ -362,7 +362,7 @@ export class VicoDevice {
 
   async send(command, payload) {
     if (!this.device?.opened) throw new Error("请先连接键盘");
-    if (this.voiceExclusive) throw new Error("键盘正在进行语音输入，请松开旋钮后再操作");
+    if (this.voiceExclusive) throw new Error("键盘正在进行语音输入，请松开语音按键后再操作");
     if (this.animationUploading &&
       command !== COMMAND.DISPLAY_SUBSCRIBE &&
       !(command >= ANIMATION_COMMAND.BEGIN && command <= ANIMATION_COMMAND.CANCEL)) {
@@ -413,8 +413,8 @@ export class VicoDevice {
   }
 
   async syncProfile(profile, activate = true) {
-    if ((this.connectedStatus?.protocolVersion || 0) < 2) {
-      throw new Error("键盘固件版本过旧，不支持五预设同步");
+    if ((this.connectedStatus?.protocolVersion || 0) < 4) {
+      throw new Error("键盘固件版本过旧，不支持旋钮和语音按键配置");
     }
     const slot = Number(profile.slot);
     if (!Number.isInteger(slot) || slot < 0 || slot >= 5) throw new Error("预设槽位无效");
@@ -671,7 +671,7 @@ export class VicoBleDevice {
 
   async requestProfileCommand(command, payload = [], timeoutMs = 2500) {
     if (!this.sessionActive) throw new Error("请先连接键盘蓝牙 GATT");
-    if (this.voiceExclusive) throw new Error("键盘正在进行语音输入，请松开旋钮后再操作");
+    if (this.voiceExclusive) throw new Error("键盘正在进行语音输入，请松开语音按键后再操作");
     if (this.pendingProfileCommand) throw new Error("上一条蓝牙配置命令尚未完成");
 
     const slot = command === PROFILE_COMMAND.GET_CRC ? payload[0] : null;

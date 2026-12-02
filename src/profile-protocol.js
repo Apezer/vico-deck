@@ -1,6 +1,6 @@
 export const PROFILE_COUNT = 5;
-export const KEY_COUNT = 8;
-export const PROFILE_PROTOCOL_VERSION = 1;
+export const KEY_COUNT = 9;
+export const PROFILE_PROTOCOL_VERSION = 2;
 export const BLE_PROFILE_MAGIC = 0xb7;
 
 export const PROFILE_COMMAND = Object.freeze({
@@ -43,7 +43,8 @@ export const ACTION_TYPE = Object.freeze({
   NONE: 0,
   KEYBOARD: 1,
   CONSUMER: 2,
-  FN: 3
+  FN: 3,
+  VOICE: 4
 });
 
 export const MODIFIER = Object.freeze({
@@ -190,6 +191,10 @@ function compileShortcut(shortcut) {
 }
 
 export function compileMapping(mapping) {
+  if (mapping.type === "voice" && String(mapping.value).toUpperCase() === "PUSH_TO_TALK") {
+    return { action:ACTION_TYPE.VOICE, modifiers:0, keycode:0, consumer:0 };
+  }
+
   if (mapping.type === "layer" && String(mapping.value).toUpperCase() === "FN") {
     return { action:ACTION_TYPE.FN, modifiers:0, keycode:0, consumer:0 };
   }
@@ -230,7 +235,7 @@ export function bindingToBytes(binding) {
 export function compileProfile(profile) {
   const mappings = [...profile.mappings].sort((a, b) => a.key - b.key);
   if (mappings.length !== KEY_COUNT || mappings.some((mapping, index) => mapping.key !== index + 1)) {
-    throw new Error(`${profile.name || "预设"} 必须包含 KEY1～KEY8`);
+    throw new Error(`${profile.name || "预设"} 必须包含 KEY1～KEY8 和旋钮按下`);
   }
 
   return mappings.map((mapping) => {

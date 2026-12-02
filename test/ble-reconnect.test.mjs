@@ -35,12 +35,12 @@ globalThis.window = {
             const command = packet[2];
             let response;
             if (command === PROFILE_COMMAND.HELLO) {
-              response = [BLE_PROFILE_MAGIC, 1, PROFILE_COMMAND.HELLO_ACK, 1, 5, 0];
+              response = [BLE_PROFILE_MAGIC, 2, PROFILE_COMMAND.HELLO_ACK, 2, 5, 0];
             } else if (command === PROFILE_COMMAND.GET_CRC) {
-              response = [BLE_PROFILE_MAGIC, 1, PROFILE_COMMAND.CRC, packet[3], 0, 0, 0, 0];
+              response = [BLE_PROFILE_MAGIC, 2, PROFILE_COMMAND.CRC, packet[3], 0, 0, 0, 0];
             } else {
               const slot = command === PROFILE_COMMAND.BEGIN ? packet[4] : packet[3];
-              response = [BLE_PROFILE_MAGIC, 1, PROFILE_COMMAND.ACK, command, 0, slot, slot];
+              response = [BLE_PROFILE_MAGIC, 2, PROFILE_COMMAND.ACK, command, 0, slot, slot];
             }
             queueMicrotask(() => receiveBridgeEvent({ type:"data", bytes:response }));
           }
@@ -60,7 +60,7 @@ assert.equal(statuses.length, 0, "没有已连接设备时不应伪造连接状�
 
 await connection.autoConnect();
 assert.equal(statuses.at(-1).state, "connected", "自动扫描发现设备后应该建立蓝牙 GATT 会话");
-assert.equal(statuses.at(-1).protocolVersion, 1, "连接后应读取蓝牙预设协议能力");
+assert.equal(statuses.at(-1).protocolVersion, 2, "连接后应读取蓝牙预设协议能力");
 assert.deepEqual(statuses.at(-1).profileCrcs, [0, 0, 0, 0, 0]);
 connection.disconnect();
 await connection.disconnectPromise;
@@ -89,8 +89,8 @@ assert.equal(statuses.at(-1).activeProfile, 0, "蓝牙提交完成后应更新�
 assert.notEqual(statuses.at(-1).profileCrcs[0], 0, "蓝牙提交完成后应缓存设备预设 CRC");
 assert.equal(
   calls.filter((call) => call.type === "write" && call.payload.packets?.[0]?.[2] === PROFILE_COMMAND.SET_KEY).length,
-  8,
-  "一套预设必须逐键发送八个绑定"
+  9,
+  "一套预设必须发送八个按键和旋钮按压绑定"
 );
 
 const bridgeSource = fs.readFileSync(new URL("../electron/ble-bridge.js", import.meta.url), "utf8");
