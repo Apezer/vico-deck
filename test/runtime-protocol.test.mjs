@@ -65,8 +65,11 @@ assert.deepEqual(Array.from(rgbSettings.slice(2, 10)), [7, 6, 72, 165, 0, 0x12, 
 const rainbowBreathing = buildRgbSettingsPacket({ effect:7, brightness:80, speed:120, enabled:true, color:"#3366CC" });
 assert.deepEqual(Array.from(rainbowBreathing.slice(2, 10)), [7, 7, 80, 120, 1, 0x33, 0x66, 0xCC]);
 
+const keyFade = buildRgbSettingsPacket({ effect:8, brightness:90, speed:75, enabled:true, color:"#FF4080", randomColor:true });
+assert.deepEqual(Array.from(keyFade.slice(2, 11)), [7, 8, 90, 75, 1, 0xFF, 0x40, 0x80, 1]);
+
 const clampedRgbSettings = buildRgbSettingsPacket({ effect:99, brightness:1, speed:999, enabled:true });
-assert.deepEqual(Array.from(clampedRgbSettings.slice(2, 10)), [7, 7, 25, 200, 1, 0xD6, 0xFF, 0x38]);
+assert.deepEqual(Array.from(clampedRgbSettings.slice(2, 11)), [7, 8, 25, 200, 1, 0xD6, 0xFF, 0x38, 0]);
 
 const bitmap = Uint8Array.from({ length:1024 }, (_, index) => index & 0xff);
 const bitmapPackets = buildRuntimeBitmapPackets(bitmap);

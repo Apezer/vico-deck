@@ -136,10 +136,10 @@ export function buildRuntimeSettingsPacket(settings = {}) {
   return bytes;
 }
 
-/** 编码 RGB 灯效、亮度、速度、总开关和常亮颜色，供 USB 与 BLE 共用。 */
+/** 编码 RGB 灯效、亮度、速度、总开关、颜色和随机颜色开关，供 USB 与 BLE 共用。 */
 export function buildRgbSettingsPacket(settings = {}) {
   const bytes = packet(PACKET_RGB_SETTINGS);
-  bytes[3] = Math.max(0, Math.min(7, Number(settings.effect) || 0));
+  bytes[3] = Math.max(0, Math.min(8, Number(settings.effect) || 0));
   bytes[4] = Math.max(25, Math.min(100, Number(settings.brightness) || 50));
   bytes[5] = Math.max(50, Math.min(200, Number(settings.speed) || 100));
   bytes[6] = settings.enabled === false ? 0 : 1;
@@ -147,6 +147,7 @@ export function buildRgbSettingsPacket(settings = {}) {
   bytes[7] = Number.parseInt(color.slice(0, 2), 16);
   bytes[8] = Number.parseInt(color.slice(2, 4), 16);
   bytes[9] = Number.parseInt(color.slice(4, 6), 16);
+  bytes[10] = settings.randomColor === true ? 1 : 0;
   bytes[RUNTIME_PACKET_BYTES - 1] = checksum(bytes);
   return bytes;
 }

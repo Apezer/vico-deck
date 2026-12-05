@@ -40,9 +40,10 @@ const fallbackConfig = {
   schemaVersion: 5,
   startAtLogin: false, minimizeToTray: true, closeToTray: true,
   autoConnect: true, autoConnectIntervalSeconds: 30, lastTransport: null,
+  onlinePresenceEnabled: true,
   speechShortcut: "CommandOrControl+Alt+I",
   oledRuntime: { page:"brand", autoClaude:true },
-  rgb: { effect:0, brightness:50, speed:100, enabled:true, color:"#D6FF38" },
+  rgb: { effect:0, brightness:50, speed:100, enabled:true, color:"#D6FF38", randomColor:false },
   activeProfile: "preset-1",
   profiles: structuredClone(defaultProfiles)
 };
@@ -105,7 +106,8 @@ const RGB_EFFECTS = [
   { id:3, name:"逐键点亮", description:"灯光依次扫过每个按键", className:"wipe" },
   { id:4, name:"火焰", description:"暖色随机闪烁", className:"fire" },
   { id:5, name:"纯色渐变", description:"整块灯光缓慢变色", className:"solid" },
-  { id:7, name:"七彩呼吸", description:"每完成一次呼吸后切换一种颜色", className:"rainbow-breathing" }
+  { id:7, name:"七彩呼吸", description:"每完成一次呼吸后切换一种颜色", className:"rainbow-breathing" },
+  { id:8, name:"按键渐隐", description:"按下对应按键时点亮灯珠，然后按设定速度缓慢熄灭", className:"key-fade" }
 ];
 
 const GIF_EXAMPLES = [
@@ -744,6 +746,8 @@ function RgbPage({ settings, updateSettings, usbStatus, bleStatus, onOpenConnect
     : RGB_EFFECTS[0];
   const effectIsOff = !settings.enabled;
   const effectIsStatic = settings.effect === 6;
+  const effectIsKeyFade = settings.effect === 8;
+  const effectUsesSelectedColor = settings.effect === 1 || settings.effect === 6 || effectIsKeyFade;
   const previewDurationSeconds = Math.max(.35, 2.6 * 100 / settings.speed);
   const previewStyle = {
     "--rgb-brightness":settings.enabled ? Math.max(.25, settings.brightness / 100) : 0,
@@ -772,7 +776,7 @@ function RgbPage({ settings, updateSettings, usbStatus, bleStatus, onOpenConnect
     <div className="rgb-layout">
       <div className="rgb-preview-card">
         <div className="card-label"><span>灯光实时预览</span><span>8 × WS2812B · GPIO8</span></div>
-        <div className={`rgb-product-preview effect-${effect.className} ${settings.enabled ? "enabled" : "disabled"}`} style={previewStyle}>
+        <div className={`rgb-product-preview effect-${effect.className} ${effectIsKeyFade && settings.randomColor ? "random-color" : ""} ${settings.enabled ? "enabled" : "disabled"}`} style={previewStyle}>
           <img src={`${import.meta.env.BASE_URL}rgb-keyboard-layout.png`} alt="Vico Keyboard RGB 灯光布局：OLED、八个按键与无灯光旋钮"/>
           <span className="rgb-led-layer" aria-hidden="true">
             {Array.from({ length:8 }, (_, index) => <i
@@ -803,13 +807,14 @@ function RgbPage({ settings, updateSettings, usbStatus, bleStatus, onOpenConnect
           <ChevronDown size={15}/>
         </div>
         <p className="rgb-mode-description">{effect.description}</p>
-        {!effectIsOff && (settings.effect === 1 || settings.effect === 6) && <div className="rgb-color-control">
-          <div><label htmlFor="rgb-static-color">{settings.effect === 1 ? "呼吸颜色" : "常亮颜色"}</label><b>{settings.color?.toUpperCase?.() || "#D6FF38"}</b></div>
-          <label className="rgb-color-picker" htmlFor="rgb-static-color">
-            <input id="rgb-static-color" type="color" value={settings.color || "#D6FF38"} onChange={(event) => set({ color:event.target.value.toUpperCase() })}/>
+        {!effectIsOff && effectUsesSelectedColor && <div className="rgb-color-control">
+          <div><label htmlFor="rgb-static-color">{settings.effect === 1 ? "呼吸颜色" : settings.effect === 6 ? "常亮颜色" : "按键颜色"}</label><b>{effectIsKeyFade && settings.randomColor ? "随机" : settings.color?.toUpperCase?.() || "#D6FF38"}</b></div>
+          <label className={`rgb-color-picker ${effectIsKeyFade && settings.randomColor ? "disabled" : ""}`} htmlFor="rgb-static-color">
+            <input disabled={effectIsKeyFade && settings.randomColor} id="rgb-static-color" type="color" value={settings.color || "#D6FF38"} onChange={(event) => set({ color:event.target.value.toUpperCase() })}/>
             <span style={{ background:settings.color || "#D6FF38" }}/><em>选择颜色</em>
           </label>
-          <small>{settings.effect === 1 ? "键盘会使用这个颜色完成连续的明暗呼吸。" : "键盘会持续保持这个颜色，直到你修改模式或关闭灯光。"}</small>
+          {effectIsKeyFade && <div className="rgb-random-color-row"><div><b>每次随机颜色</b><span>每次按键都生成一种新的颜色</span></div><Toggle value={settings.randomColor === true} onChange={(randomColor) => set({ randomColor })}/></div>}
+          <small>{settings.effect === 1 ? "键盘会使用这个颜色完成连续的明暗呼吸。" : settings.effect === 6 ? "键盘会持续保持这个颜色，直到你修改模式或关闭灯光。" : settings.randomColor ? "不同按键可以同时保留各自生成的颜色并独立渐隐。" : "按下哪个按键，就使用这个颜色点亮对应灯珠。"}</small>
         </div>}
         <div className={`rgb-range-control ${effectIsOff ? "disabled" : ""}`}>
           <div><label htmlFor="rgb-brightness">亮度</label><b>{settings.brightness}%</b></div>
@@ -939,6 +944,9 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
   const [updateState, setUpdateState] = useState({
     status:"idle", percent:0, message:"点击按钮检查新版本"
   });
+  const [onlineState, setOnlineState] = useState({
+    status:"connecting", online:null, updatedAt:0, message:"正在获取在线人数…"
+  });
   const shortcutButton = useRef(null);
   const setAutostart = async (value) => {
     const actual = window.vico ? await window.vico.setAutostart(value) : value;
@@ -978,6 +986,12 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
   useEffect(() => {
     window.vico?.updates?.getState?.().then(setUpdateState).catch(() => {});
     return window.vico?.updates?.onStateChanged?.(setUpdateState);
+  }, []);
+  useEffect(() => {
+    window.vico?.onlinePresence?.getState?.().then(setOnlineState).catch(() => {
+      setOnlineState({ status:"offline", online:null, updatedAt:0, message:"在线人数暂不可用" });
+    });
+    return window.vico?.onlinePresence?.onStateChanged?.(setOnlineState);
   }, []);
 
   const updateBusy = updateState.status === "checking" || updateState.status === "downloading";
@@ -1060,6 +1074,14 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
     </div>
     <div className="settings-block"><h2>设备与更新</h2>
       <div className="setting-row update-setting"><div><b>VicoDeck</b><span>版本 {version} · Electron / WebHID</span><small className={`update-status ${updateState.status}`}>{updateState.message}</small>{updateState.status === "downloading" && <div className="update-progress"><i style={{ width:`${updateState.percent || 0}%` }}/></div>}</div><button className="secondary" disabled={updateBusy} onClick={handleUpdate}><RefreshCw className={updateBusy ? "spin" : ""} size={15}/>{updateButtonLabel}</button></div>
+      <div className="setting-row online-presence-setting">
+        <div><b className="online-presence-title"><i className={`online-presence-indicator ${onlineState.status}`} aria-hidden="true"/>匿名在线人数</b><span>仅发送随机匿名标识、软件版本和心跳时间，不包含设备信息或使用内容</span><small className={`online-presence-status ${onlineState.status}`}>{config.onlinePresenceEnabled === false ? "匿名在线统计已关闭" : onlineState.message}</small></div>
+        <div className="online-presence-controls">
+          <span className={`online-count ${onlineState.status}`}>{Number.isInteger(onlineState.online) ? `${onlineState.online} 人在线` : "— 人在线"}</span>
+          <button className="secondary" disabled={config.onlinePresenceEnabled === false || onlineState.status === "connecting"} onClick={() => window.vico?.onlinePresence?.refresh?.()} aria-label="刷新在线人数"><RefreshCw className={onlineState.status === "connecting" ? "spin" : ""} size={14}/>刷新</button>
+          <Toggle value={config.onlinePresenceEnabled !== false} onChange={(value) => setConfig({ ...config, onlinePresenceEnabled:value })}/>
+        </div>
+      </div>
       <div className="setting-row"><div><b>设备通信协议</b><span>64-byte HID Feature Report · 草案 v1</span></div><span className="tag">开发模式</span></div>
     </div>
   </section>;

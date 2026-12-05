@@ -2,22 +2,22 @@
   "schemaVersion": 1,
   "device": "Vico Keyboard",
   "board": "DFRobot FireBeetle 2 ESP32-S3",
-  "generatedAt": "2026-12-02T00:00:00+08:00",
+  "generatedAt": "2026-12-05T00:00:00+08:00",
   "releases": [
     {
-      "id": "vico-keyboard-standard-1.0.9",
-      "version": "1.0.9",
+      "id": "vico-keyboard-standard-1.0.10",
+      "version": "1.0.10",
       "category": "keyboard",
       "channel": "stable",
-      "title": "Vico Keyboard 1.0.9",
-      "publishedAt": "2026-12-02",
-      "description": "旋钮按下成为可配置输入，所有按键均可设置为按住语音输入。",
+      "title": "Vico Keyboard 1.0.10",
+      "publishedAt": "2026-12-05",
+      "description": "增加按键触发渐隐 RGB 灯效，并支持固定颜色或每次按键随机颜色。",
       "notes": [
-        "每套预设支持 KEY1～KEY8 与旋钮按下共 9 个可配置输入",
-        "旋钮按下默认保持为按住语音输入，也可改为快捷键、媒体键或其他动作",
-        "KEY1～KEY8 均可配置为按住说话，松开同一个输入后停止录音并发送",
-        "USB Vendor HID 与蓝牙 GATT 均支持同步新版 9 输入预设",
-        "新版 NVS 配置格式会恢复出厂预设，不迁移旧版固件按键配置"
+        "新增第九种 RGB 灯效：按下 KEY1～KEY8 时点亮对应灯珠并缓慢熄灭",
+        "每颗灯珠拥有独立颜色与衰减进度，连续按键时互不干扰",
+        "支持用户选择固定颜色，或在每次按键时生成随机颜色",
+        "亮度控制点亮峰值，速度控制渐隐时长",
+        "设备设置存储升级到 v4，并自动保留 v3 的 OLED 与 RGB 配置"
       ],
       "target": {
         "chip": "ESP32-S3",
@@ -28,31 +28,31 @@
       "images": [
         {
           "role": "bootloader",
-          "file": "1.0.9/bootloader.bin",
+          "file": "1.0.10/bootloader.bin",
           "address": 0,
           "size": 15104,
           "sha256": "e01a2300de23c8d601e9f2a37684b5dbc83ae37132d5a8833e23520afd895f92"
         },
         {
           "role": "partitions",
-          "file": "1.0.9/partitions.bin",
+          "file": "1.0.10/partitions.bin",
           "address": 32768,
           "size": 3072,
           "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
         },
         {
           "role": "boot_app0",
-          "file": "1.0.9/boot_app0.bin",
+          "file": "1.0.10/boot_app0.bin",
           "address": 57344,
           "size": 8192,
           "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
         },
         {
           "role": "application",
-          "file": "1.0.9/firmware.bin",
+          "file": "1.0.10/firmware.bin",
           "address": 65536,
-          "size": 713600,
-          "sha256": "d5bf44ea149a511c18c27ae1b0bc4f08a5fde369055e95cfdaf201f36678ec3b"
+          "size": 714384,
+          "sha256": "1a5507675c27028b959091fba8d90ac74d5496a26fdcb2a892b70a7ea48e8163"
         }
       ]
     },

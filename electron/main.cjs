@@ -18,6 +18,7 @@ const { SpeechManager } = require("./speech/speech-manager.cjs");
 const { SpeechSettingsStore } = require("./speech/speech-settings-store.cjs");
 const { autoUpdater } = require("electron-updater");
 const { UpdateService } = require("./update-service.cjs");
+const { OnlinePresenceService } = require("./online-presence-service.cjs");
 const { FirmwareService } = require("./firmware-service.cjs");
 const { parseUsbId, isVicoFirmwarePort } = require("./usb-device.cjs");
 
@@ -51,6 +52,7 @@ let bleBridgeReady = null;
 let rendererFailureDialogOpen = false;
 let updateService;
 let firmwareService;
+let onlinePresenceService;
 const VICO_USB_VENDOR_ID = 0x3343;
 const VICO_USB_PRODUCT_ID = 0x83cf;
 let latestClaudeStatus = {
@@ -81,11 +83,12 @@ const defaults = {
   launchMinimized: false,
   autoConnect: true,
   autoConnectIntervalSeconds: 30,
+  onlinePresenceEnabled: true,
   lastTransport: null,
   theme: "dark",
   speechShortcut: DEFAULT_SPEECH_SHORTCUT,
   oledRuntime: { page:"brand", autoClaude:true },
-  rgb: { effect:0, brightness:50, speed:100, enabled:true, color:"#D6FF38" },
+  rgb: { effect:0, brightness:50, speed:100, enabled:true, color:"#D6FF38", randomColor:false },
   activeProfile: "preset-1",
   profiles: structuredClone(defaultProfiles)
 };
@@ -558,6 +561,16 @@ app.whenReady().then(() => {
   updateService = new UpdateService({ app, autoUpdater, getWindow:() => mainWindow });
   updateService.start();
   firmwareService = new FirmwareService();
+  onlinePresenceService = new OnlinePresenceService({
+    appVersion:app.getVersion(),
+    storagePath:path.join(speechUserData, "online-presence.json"),
+    onState:(state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("online:state-changed", state);
+      }
+    }
+  });
+  onlinePresenceService.configure(readConfig().onlinePresenceEnabled !== false);
   try {
     registerSpeechShortcut(readConfig().speechShortcut || DEFAULT_SPEECH_SHORTCUT);
   } catch {
@@ -636,11 +649,16 @@ app.on("before-quit", () => {
   claudeStatusServer?.close();
   systemMonitor?.close();
   speechService?.cancel();
+  onlinePresenceService?.stop();
   destroyBleBridgeWindow();
 });
 
 ipcMain.handle("config:get", () => readConfig());
-ipcMain.handle("config:save", (_event, config) => writeConfig(config));
+ipcMain.handle("config:save", (_event, config) => {
+  const saved = writeConfig(config);
+  onlinePresenceService?.configure(saved.onlinePresenceEnabled !== false);
+  return saved;
+});
 ipcMain.handle("autostart:get", () => app.getLoginItemSettings().openAtLogin);
 ipcMain.handle("autostart:set", (_event, enabled) => {
   app.setLoginItemSettings({
@@ -656,6 +674,10 @@ ipcMain.handle("autostart:set", (_event, enabled) => {
 ipcMain.handle("window:minimize", () => mainWindow.minimize());
 ipcMain.handle("window:hide", () => mainWindow.hide());
 ipcMain.handle("app:version", () => app.getVersion());
+ipcMain.handle("online:state", () => onlinePresenceService?.snapshot() || {
+  status:"disabled", online:null, updatedAt:0, message:"在线统计服务正在初始化"
+});
+ipcMain.handle("online:refresh", () => onlinePresenceService?.refresh());
 ipcMain.handle("updater:state", () => updateService?.snapshot() || {
   status:"idle",
   currentVersion:app.getVersion(),

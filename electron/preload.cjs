@@ -19,6 +19,15 @@ contextBridge.exposeInMainWorld("vico", {
       return () => ipcRenderer.removeListener("updater:state-changed", listener);
     }
   },
+  onlinePresence: {
+    getState: () => ipcRenderer.invoke("online:state"),
+    refresh: () => ipcRenderer.invoke("online:refresh"),
+    onStateChanged: (callback) => {
+      const listener = (_event, value) => callback(value);
+      ipcRenderer.on("online:state-changed", listener);
+      return () => ipcRenderer.removeListener("online:state-changed", listener);
+    }
+  },
   firmware: {
     getCatalog: (refresh = false) => ipcRenderer.invoke("firmware:catalog", refresh),
     getBundle: (version, writeMode) => ipcRenderer.invoke("firmware:bundle", version, writeMode),
