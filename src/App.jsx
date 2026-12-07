@@ -468,12 +468,14 @@ function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, 
 
 function OledPage({
   profile, updateProfile, runtime, updateRuntime, systemStatus, claudeStatus,
+  usbStatus,
   deviceConnected, deviceMode, batteryPercent, batteryMillivolts,
   onOpenConnection,
   onSaveCustomBitmap, savingCustomBitmap,
   onUploadAnimation, onDeleteAnimation, animationUploading, animationUploadProgress
 }) {
   const oled = profile.oled;
+  const usbConnected = usbStatus?.state === "connected";
   const [tool, setTool] = useState("draw");
   const [importMessage, setImportMessage] = useState("");
   const [previewNow, setPreviewNow] = useState(() => new Date());
@@ -1517,6 +1519,7 @@ export default function App() {
             updateRuntime={(oledRuntime) => setConfig((current) => ({ ...current, oledRuntime }))}
             systemStatus={systemStatus}
             claudeStatus={claudeStatus}
+            usbStatus={status}
             deviceConnected={status.state === "connected" || bleStatus.state === "connected"}
             deviceMode={status.state === "connected" ? "USB" : bleStatus.state === "connected" ? "BLE" : "ADV"}
             batteryPercent={status.state === "connected" ? status.batteryPercent : bleStatus.batteryPercent}

@@ -308,7 +308,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .rgb-random-color-row { margin-top:10px!important;padding-top:11px;border-top:1px solid #272e36;display:flex!important;align-items:center;justify-content:space-between; }
 .rgb-random-color-row>div { display:block!important;margin:0!important; }
 .rgb-random-color-row b { display:block;color:#d5dbe2;font-size:9px; }
-.rgb-random-color-row span { display:block;color:#626c77;font-size:8px;margin-top:3px; }
+.rgb-random-color-row>div>span { display:block;color:#626c77;font-size:8px;margin-top:3px; }
+.rgb-random-color-row>.toggle { flex:0 0 auto; }
 .rgb-color-control small { display:block;color:#606a75;font-size:8px;margin-top:8px;line-height:1.5; }
 .rgb-range-control { margin-top:20px; }
 .rgb-range-control>div { display:flex;align-items:center;justify-content:space-between;margin-bottom:8px; }

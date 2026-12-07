@@ -1,6 +1,6 @@
 {
   "name": "vico-keyboard",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "description": "VicoDeck desktop companion for Vico Keyboard",
   "main": "electron/main.cjs",
   "author": "Vico",
@@ -26,6 +26,7 @@
     "test:online": "node test/online-presence.test.cjs",
     "test:firmware": "node test/firmware-service.test.cjs",
     "test:usb": "node test/usb-device.test.cjs",
+    "test:ui-wiring": "node test/oled-page-wiring.test.cjs",
     "preview": "vite preview",
     "start": "electron .",
     "dist": "npm run build && electron-builder --win nsis"
