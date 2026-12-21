@@ -27,7 +27,7 @@ import { astronautPageFrames } from "./astronaut-animation";
 import { encodeVani } from "./animation-format";
 import { convertGifFile } from "./gif-converter";
 import { compileMapping, profileCrc } from "./profile-protocol";
-import { shortcutDisplayLabel, shortcutFromKeyboardEvent } from "./key-shortcut";
+import { shortcutDisplayLabel, shortcutFromKeyboardEvent, virtualDesktopActions } from "./key-shortcut";
 import { buildPersistentRuntimeBitmapPackets, buildRgbSettingsPacket, buildRuntimeBitmapPackets, buildRuntimeSettingsPacket, buildRuntimeStatusPackets } from "./runtime-protocol";
 import defaultProfiles from "../shared/default-profiles.json";
 import bongoCatGifUrl from "./assets/gif-examples/bongo-cat.gif?url";
@@ -77,6 +77,7 @@ const actionGroups = [
     ["media", "WWW_HOME", "默认浏览器"], ["media", "WWW_SEARCH", "网页搜索"],
     ["media", "WWW_BACK", "网页后退"], ["media", "WWW_BOOKMARKS", "浏览器收藏夹"]
   ]},
+  { label: "虚拟桌面", options: virtualDesktopActions },
   { label: "Windows 系统", options: [
     ["system", "LOCK_SCREEN", "锁定屏幕"], ["system", "SHOW_DESKTOP", "显示桌面"],
     ["system", "SCREENSHOT", "截图"], ["system", "WINDOWS_SETTINGS", "Windows 设置"],
@@ -385,13 +386,14 @@ function KeyEditor({ mapping, onClose, onChange }) {
       <div className="drawer-head"><div><span>{mapping.key === 9 ? "KNOB PRESS" : `KEY ${mapping.key}`}</span><h2>设置按键功能</h2></div><button className="ghost square" onClick={onClose}><X size={20}/></button></div>
       {actionGroups.map((group) => <section className="action-section" key={group.label}>
         <h3>{group.label}</h3>
-        <div className="action-grid">{group.options.map(([type, value, label]) =>
+        <div className="action-grid">{group.options.map(([type, value, label, hint]) =>
           <button key={value} className={mapping.value === value ? "selected" : ""} onClick={() => {
             setCapturing(false);
             setShortcutMessage("");
+            if (type === "shortcut") setCustom(value);
             onChange({ ...mapping, type, value, label });
           }}>
-            <span><KeyActionIcon type={type} value={value}/></span><b>{label}</b><small>{value}</small>
+            <span><KeyActionIcon type={type} value={value}/></span><b>{label}</b><small>{hint ?? value}</small>
           </button>)}
         </div>
       </section>)}

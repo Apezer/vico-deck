@@ -11,7 +11,15 @@ import {
   parseBleProfilePacket,
   uint32ToBytes
 } from "../src/profile-protocol.js";
-import { shortcutDisplayLabel, shortcutFromKeyboardEvent } from "../src/key-shortcut.js";
+import { shortcutDisplayLabel, shortcutFromKeyboardEvent, virtualDesktopActions } from "../src/key-shortcut.js";
+
+// 直接检查界面使用的五个动作：左、右、新建、关闭、任务视图。
+assert.deepEqual(virtualDesktopActions.map(([type, value]) => {
+  const { action, modifiers, keycode } = compileMapping({ type, value });
+  return [action, modifiers, keycode];
+}), [
+  [1, 9, 0xd8], [1, 9, 0xd7], [1, 9, 0x64], [1, 9, 0xc5], [1, 8, 0xb3]
+]);
 
 assert.equal(PROFILE_COMMAND.ACTIVE_CHANGED, 0x91);
 assert.deepEqual(

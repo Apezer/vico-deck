@@ -1,3 +1,12 @@
+// Windows 可能优先处理这些组合键，提供预设让用户无需实际按下即可绑定。
+export const virtualDesktopActions = [
+  ["shortcut", "Ctrl+Win+ARROW_LEFT", "切换到左侧桌面", "Ctrl + Win + ←"],
+  ["shortcut", "Ctrl+Win+ARROW_RIGHT", "切换到右侧桌面", "Ctrl + Win + →"],
+  ["shortcut", "Ctrl+Win+D", "新建虚拟桌面"],
+  ["shortcut", "Ctrl+Win+F4", "关闭当前桌面"],
+  ["shortcut", "Win+Tab", "打开任务视图"]
+];
+
 /**
  * 将 KeyboardEvent.code 转换为固件按键协议使用的稳定名称。
  * 使用 code 而不是 key，避免 Shift 改变字符后丢失原始按键位置。
