@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, BatteryMedium, Bluetooth, Calculator, ChevronDown, CircleHelp, Clipboard, Command, Download,
+  AlertTriangle, BatteryMedium, Check, Bluetooth, Calculator, ChevronDown, CircleHelp, Clipboard, Command, Download,
   Eraser, FolderOpen, Gauge, Globe2, Keyboard, Layers3, Mail, Mic, Monitor, Moon, Palette, Pencil,
   Play, Plus, Power, RefreshCw, Rocket, Save, Settings, SlidersHorizontal,
   Sparkles, Sun, Trash2, Upload, Usb, Volume2, WifiOff, X
@@ -26,7 +26,10 @@ import {
 import { astronautPageFrames } from "./astronaut-animation";
 import { encodeVani } from "./animation-format";
 import { convertGifFile } from "./gif-converter";
-import { compileMapping, profileCrc } from "./profile-protocol";
+import { compileMapping } from "./profile-protocol";
+import { syncLabels } from "./profile-sync";
+import { useProfileSync } from "./useProfileSync";
+import { createInputFeedback } from "./input-feedback";
 import { shortcutDisplayLabel, shortcutFromKeyboardEvent, virtualDesktopActions } from "./key-shortcut";
 import { buildPersistentRuntimeBitmapPackets, buildRgbSettingsPacket, buildRuntimeBitmapPackets, buildRuntimeSettingsPacket, buildRuntimeStatusPackets } from "./runtime-protocol";
 import defaultProfiles from "../shared/default-profiles.json";
@@ -221,7 +224,7 @@ function Sidebar({ page, setPage }) {
   </aside>;
 }
 
-function Header({ usbStatus, bleStatus, bleConnecting, syncing, sync, onOpenConnection }) {
+function Header({ usbStatus, bleStatus, bleConnecting, syncState, sync, onOpenConnection }) {
   const usbConnected = usbStatus.state === "connected";
   const usbConnecting = usbStatus.state === "connecting";
   const bleConnected = bleStatus.state === "connected";
@@ -245,11 +248,14 @@ function Header({ usbStatus, bleStatus, bleConnecting, syncing, sync, onOpenConn
         </span>
         <ChevronDown size={14}/>
       </button>
-      {connected && <button className="connect-btn" onClick={sync} disabled={syncing || connecting}>
-        {syncing ? <RefreshCw className="spin" size={16}/> : <Save size={16}/>}
-        {syncing ? "正在同步" : "同步到设备"}
+      <button className={`connect-btn profile-sync ${syncState}`} onClick={sync}
+        title={syncState === "unknown" ? "无法读取键盘配置，点击可写入当前预设" : "仅同步当前预设的按键和旋钮按下功能"}
+        disabled={!["dirty", "error", "unknown"].includes(syncState)}>
+        {["saving", "checking"].includes(syncState) ? <RefreshCw className="spin" size={15}/> :
+          ["synced", "success"].includes(syncState) ? <Check size={15}/> :
+          ["error", "invalid", "unknown"].includes(syncState) ? <AlertTriangle size={15}/> : <Save size={15}/>}
+        {syncState === "unknown" ? "手动同步" : syncLabels[syncState]}
       </button>
-      }
     </div>
   </header>;
 }
@@ -419,11 +425,28 @@ function KeyEditor({ mapping, onClose, onChange }) {
   </div>;
 }
 
-function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, bleStatus, bleConnecting, onOpenConnection, liveOledFrame }) {
+function KeysPage({ profile, profiles, syncStates, saveState, selectProfile, updateProfile, usbStatus, bleStatus, bleConnecting, onOpenConnection, liveOledFrame, inputRef }) {
   const [selected, setSelected] = useState(null);
   const usbConnected = usbStatus.state === "connected";
   const bleConnected = bleStatus.state === "connected";
   const activeStatus = usbConnected ? usbStatus : bleStatus;
+  const current = syncStates[profile.slot];
+  const [input, setInput] = useState({ mask:0, angle:0 });
+  const source = usbConnected ? "usb" : bleConnected ? "ble" : null;
+  useEffect(() => {
+    setInput({ mask:0, angle:0 });
+    if (!source) return;
+    const feedback = createInputFeedback(setInput);
+    inputRef.current = (from, event) => {
+      if (from === source) feedback.receive(event);
+    };
+    return () => {
+      inputRef.current = null;
+      feedback.dispose();
+    };
+  }, [inputRef, source]);
+  const pressed = key => (input.mask & (1 << (key - 1))) !== 0;
+  const dot = key => current.changed.includes(key) && <i className="pending-dot" aria-label="未同步" title="未同步"/>;
   const knobMapping = profile.mappings.find((item) => item.key === 9);
   const changeMapping = (next) => {
     updateProfile({ ...profile, mappings: profile.mappings.map((m) => m.key === next.key ? next : m) });
@@ -438,7 +461,16 @@ function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, 
       onOpenConnection={onOpenConnection}
     />
     <section className="content-section">
-      <div className="section-title"><div><p>按键布局</p><h2>选择一个按键进行配置</h2></div><div className="layer-control"><span>当前预设</span><label className="profile-select"><select aria-label="选择当前预设" value={profile.id} onChange={(event) => { setSelected(null); selectProfile(event.target.value); }}>{profiles.map((item) => <option key={item.id} value={item.id}>P{item.slot + 1} · {item.name}</option>)}</select><ChevronDown size={14}/></label></div></div>
+      <div className="section-title"><div><p>按键布局</p><h2>选择一个按键进行配置</h2></div><div className="layer-control"><span>当前预设</span><label className="profile-select"><select aria-label="选择当前预设" value={profile.id} onChange={(event) => { setSelected(null); selectProfile(event.target.value); }}>{profiles.map((item) => <option className={syncStates[item.slot].pending ? "pending" : ""} key={item.id} value={item.id}>P{item.slot + 1} · {item.name}{syncStates[item.slot].pending ? "  ●" : ""}</option>)}</select><ChevronDown size={14}/></label></div></div>
+      <div className="sync-note" role="status">
+        {saveState === "failed" ? "本地保存失败，请检查磁盘权限" : current.pending ? <>
+          <i className="pending-dot"/>
+          {current.changed.length > 0 && `${current.changed.length} 个按键有修改 · `}
+          {saveState === "saved" ? "已保存到本地" : "正在保存到本地"}，尚未同步到键盘
+          {current.state === "offline" && "（与上次连接时比较）"}
+        </> : current.state === "unknown" ? "无法核对键盘配置，可重新连接或手动同步" :
+          current.state === "offline" ? "连接键盘后可检查同步状态" : syncLabels[current.state]}
+      </div>
       <div className="physical-key-layout">
         <div className="layout-oled">
           <LiveOledCanvas
@@ -446,8 +478,8 @@ function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, 
             connected={usbConnected}
           />
         </div>
-        {knobMapping && <button type="button" className="layout-knob" onClick={() => setSelected(knobMapping)}>
-          <div/><span>旋钮按下</span><b>{knobMapping.label}</b><small>{knobMapping.value}</small>
+        {knobMapping && <button type="button" className="layout-knob" data-held={pressed(9)} onClick={() => setSelected(knobMapping)}>
+          {dot(9)}<div style={{ "--knob-angle":input.angle + "deg" }}/><span>旋钮按下</span><b>{knobMapping.label}</b><small>{knobMapping.value}</small>
         </button>}
         {physicalKeySlots.map((slot) => {
           const mapping = profile.mappings.find((item) => item.key === slot.key);
@@ -455,9 +487,10 @@ function KeysPage({ profile, profiles, selectProfile, updateProfile, usbStatus, 
           return <button
             key={mapping.key}
             className={`key-card physical-key-card slot-${slot.area}`}
+            data-held={pressed(mapping.key)}
             onClick={() => setSelected(mapping)}
           >
-            <div className="key-top"><span>KEY {mapping.key}</span><SlidersHorizontal size={15}/></div>
+            <div className="key-top"><span>KEY {mapping.key}{dot(mapping.key)}</span><SlidersHorizontal size={15}/></div>
             <div className={`keycap ${slot.area === "enter" ? "tall" : ""}`}><b>{mapping.label.length <= 4 ? mapping.label : mapping.key}</b><i/></div>
             <b className="action-label">{mapping.label}</b><small>{mapping.value}</small>
           </button>;
@@ -836,19 +869,13 @@ function RgbPage({ settings, updateSettings, usbStatus, bleStatus, onOpenConnect
   </section>;
 }
 
-function ProfilesPage({ config, status, syncing, onSelectProfile, onRenameProfile, onSyncCurrent, onSyncAll }) {
+function ProfilesPage({ config, status, syncStates, syncing, onSelectProfile, onRenameProfile, onSyncCurrent, onSyncAll }) {
   const [editingProfileId, setEditingProfileId] = useState(null);
   const [editingName, setEditingName] = useState("");
   const renameCancelled = useRef(false);
   const connected = status.state === "connected";
-  const getSyncState = (profile) => {
-    if (!connected || !status.profileCrcs?.length) return "未连接";
-    try {
-      return status.profileCrcs[profile.slot] === profileCrc(profile) ? "已同步" : "未同步";
-    } catch {
-      return "配置有误";
-    }
-  };
+  const canWrite = item => ["dirty", "unknown"].includes(item.state);
+  const active = config.profiles.find(p => p.id === config.activeProfile) || config.profiles[0];
   const beginRename = (profile) => {
     renameCancelled.current = false;
     setEditingProfileId(profile.id);
@@ -871,9 +898,10 @@ function ProfilesPage({ config, status, syncing, onSelectProfile, onRenameProfil
     setEditingName("");
   };
   return <section className="page-pad">
-    <div className="page-heading"><div className="icon-box"><Layers3/></div><div><span>PROFILES</span><h1>五套预设</h1><p>离线切换：Fn + KEY1/2/3 对应 P1/P2/P3，Fn + KEY7/KEY6 对应 P4/P5。</p></div><div className="profile-actions push"><button className="secondary" disabled={!connected || syncing} onClick={onSyncCurrent}>同步当前</button><button className="primary" disabled={!connected || syncing} onClick={onSyncAll}>{syncing ? "同步中…" : "同步全部"}</button></div></div>
+    <div className="page-heading"><div className="icon-box"><Layers3/></div><div><span>PROFILES</span><h1>五套预设</h1><p>离线切换：Fn + KEY1/2/3 对应 P1/P2/P3，Fn + KEY7/KEY6 对应 P4/P5。</p></div><div className="profile-actions push"><button className="secondary" disabled={!connected || syncing || !canWrite(syncStates[active.slot])} onClick={onSyncCurrent}>同步当前</button><button className="primary" disabled={!connected || syncing || !syncStates.some(canWrite) || syncStates.some(s => s.state === "invalid")} onClick={onSyncAll}>{syncing ? "同步中…" : "同步全部"}</button></div></div>
     <div className="profile-list">{config.profiles.map((p, i) => {
-      const syncState = getSyncState(p);
+      const item = syncStates[p.slot];
+      const syncState = item.pending ? "未同步" : syncLabels[item.state];
       const stateLabel = status.activeProfile === p.slot ? `键盘当前 · ${syncState}` : syncState;
       const editing = editingProfileId === p.id;
       return <div key={p.id} className={`profile-card ${p.id === config.activeProfile ? "active" : ""}`}>
@@ -1096,6 +1124,7 @@ export default function App() {
   const [page, setPage] = useState("keys");
   const [status, setStatus] = useState({ state:"disconnected" });
   const [syncing, setSyncing] = useState(false);
+  const [saveState, setSaveState] = useState("saving");
   const [toast, setToast] = useState("");
   const [version, setVersion] = useState("0.1.0");
   const [claudeStatus, setClaudeStatus] = useState({ state:"offline", tool:"", text:"Waiting for Claude Code", event:"None", updatedAt:0 });
@@ -1111,6 +1140,7 @@ export default function App() {
   const [deviceSelection, setDeviceSelection] = useState(null);
   const [connectionCenterOpen, setConnectionCenterOpen] = useState(false);
   const [liveOledFrame, setLiveOledFrame] = useState(null);
+  const inputRef = useRef(null);
   const [voiceDeviceEvent, setVoiceDeviceEvent] = useState(null);
   const [voiceTransferActive, setVoiceTransferActive] = useState(false);
   const [autoConnection, setAutoConnection] = useState({ state:"idle", intervalSeconds:30, nextAttemptAt:null });
@@ -1133,7 +1163,13 @@ export default function App() {
         return { ...current, oledRuntime };
       });
     };
-    const receiveVoiceEvent = (event) => {
+    const receiveVoiceEvent = (source, event) => {
+      // 新固件在录音开始时附带触发键；按住期间不抢走按键页，松开后再展示识别进度。
+      if (event.type === "recording" && event.triggerKey) {
+        inputRef.current?.(source, { mask:1 << (event.triggerKey - 1), timeout:event.maxSeconds * 1000 + 1500 });
+      } else if (event.justStopped || event.type === "error" || event.type === "complete") {
+        inputRef.current?.(source, { mask:0 });
+      }
       setVoiceTransferActive(event.type === "recording" || event.type === "transfer");
       setVoiceDeviceEvent({ ...event, receivedAt:Date.now() });
       if (event.type === "recording") {
@@ -1143,14 +1179,16 @@ export default function App() {
       } else if (event.type === "error") {
         window.vico?.speech?.updateShortcutState?.({ state:"error", source:"keyboard", message:event.message });
       }
-      // 录音开始时打开语音页，让用户立即看到电平、传输和识别状态。
+      if (event.type === "recording" && event.triggerKey && inputRef.current) return;
       if (event.type === "recording" || event.type === "complete" || event.type === "error" ||
-          (event.type === "transfer" && event.received === 0)) {
+          event.justStopped) {
         setPage("speech");
       }
     };
-    deviceRef.current = new VicoDevice(setStatus, setLiveOledFrame, receiveRuntimeSettings, receiveVoiceEvent);
-    bleDeviceRef.current = new VicoBleDevice(setBleStatus, () => {}, receiveRuntimeSettings, receiveVoiceEvent);
+    deviceRef.current = new VicoDevice(setStatus, setLiveOledFrame, receiveRuntimeSettings,
+      event => receiveVoiceEvent("usb", event), input => inputRef.current?.("usb", input));
+    bleDeviceRef.current = new VicoBleDevice(setBleStatus, () => {}, receiveRuntimeSettings,
+      event => receiveVoiceEvent("ble", event), input => inputRef.current?.("ble", input));
     autoConnectionRef.current = new AutoConnectionManager({
       restoreUsb:() => deviceRef.current.restore(),
       restoreBle:() => bleDeviceRef.current.autoConnect(),
@@ -1285,8 +1323,17 @@ export default function App() {
   useEffect(() => {
     if (!config) return;
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => window.vico?.saveConfig?.(config), 350);
-    return () => clearTimeout(saveTimer.current);
+    let cancelled = false;
+    setSaveState("saving");
+    saveTimer.current = setTimeout(async () => {
+      try {
+        const saved = await window.vico?.saveConfig?.(config);
+        if (!cancelled) setSaveState(saved ? "saved" : "failed");
+      } catch {
+        if (!cancelled) setSaveState("failed");
+      }
+    }, 350);
+    return () => { cancelled = true; clearTimeout(saveTimer.current); };
   }, [config]);
 
   const profileDeviceStatus = status.state === "connected"
@@ -1314,8 +1361,16 @@ export default function App() {
     });
   }, [profileDeviceStatus.state, profileDeviceStatus.activeProfile]);
 
+  const transportName = status.state === "connected" ? "usb" : bleStatus.state === "connected" ? "ble" : null;
+  const { states:syncStates, feedback, finish } = useProfileSync(config?.profiles, profileDeviceStatus, transportName);
   const profile = useMemo(() => config?.profiles.find((p) => p.id === config.activeProfile) || config?.profiles[0], [config]);
   if (!config || !profile) return <><GlobalSpeechController/><div className="loading"><div className="brand-mark"><span>V</span></div><p>正在准备你的工作台…</p></div></>;
+
+  const currentState = syncStates[profile.slot].state;
+  const hasFeedback = feedback?.transport === transportName && feedback.sent.some(p => p.mappings === profile.mappings);
+  const syncState = syncing ? "saving" :
+    hasFeedback && feedback.success && currentState === "synced" ? "success" :
+    hasFeedback && !feedback.success && ["dirty", "unknown"].includes(currentState) ? "error" : currentState;
 
   const updateProfile = (next) => setConfig((current) => ({
     ...current,
@@ -1377,25 +1432,23 @@ export default function App() {
       return false;
     }
   };
-  const sync = async () => {
+  const syncProfiles = async (all) => {
+    if (syncing || !transportName) return;
+    const sent = all ? config.profiles : [profile];
     setSyncing(true);
     try {
-      const transport = status.state === "connected" ? deviceRef.current : bleDeviceRef.current;
-      await transport.sync(profile);
-      setToast(`配置已通过${status.state === "connected" ? " USB" : "蓝牙"}同步到键盘`);
-    }
-    catch (error) { setToast(error.message); }
-    finally { setSyncing(false); }
+      const transport = transportName === "usb" ? deviceRef.current : bleDeviceRef.current;
+      if (all) await transport.syncAll(sent, config.activeProfile);
+      else await transport.sync(profile);
+      finish(sent, true);
+      setToast(`${all ? "五套预设" : "当前预设"}已通过${transportName === "usb" ? " USB" : "蓝牙"}同步到键盘`);
+    } catch (error) {
+      finish(sent, false);
+      setToast(error.message);
+    } finally { setSyncing(false); }
   };
-  const syncAll = async () => {
-    setSyncing(true);
-    try {
-      const transport = status.state === "connected" ? deviceRef.current : bleDeviceRef.current;
-      await transport.syncAll(config.profiles, config.activeProfile);
-      setToast(`五套预设已通过${status.state === "connected" ? " USB" : "蓝牙"}同步到键盘`);
-    } catch (error) { setToast(error.message); }
-    finally { setSyncing(false); }
-  };
+  const sync = () => syncProfiles(false);
+  const syncAll = () => syncProfiles(true);
   const connectBle = async () => {
     autoConnectionRef.current?.beginManualConnect();
     setBleConnecting(true);
@@ -1497,7 +1550,7 @@ export default function App() {
         usbStatus={status}
         bleStatus={bleStatus}
         bleConnecting={bleConnecting || bleStatus.state === "connecting"}
-        syncing={syncing}
+        syncState={syncState}
         sync={sync}
         onOpenConnection={() => setConnectionCenterOpen(true)}
       />
@@ -1505,6 +1558,8 @@ export default function App() {
         {page === "keys" && <KeysPage
           profile={profile}
           profiles={config.profiles}
+          syncStates={syncStates}
+          saveState={saveState}
           selectProfile={selectProfile}
           updateProfile={updateProfile}
           usbStatus={status}
@@ -1512,6 +1567,7 @@ export default function App() {
           bleConnecting={bleConnecting || bleStatus.state === "connecting"}
           onOpenConnection={() => setConnectionCenterOpen(true)}
           liveOledFrame={liveOledFrame}
+          inputRef={inputRef}
         />}
         {page === "oled" && (
           <OledPage
@@ -1542,7 +1598,7 @@ export default function App() {
           bleStatus={bleStatus}
           onOpenConnection={() => setConnectionCenterOpen(true)}
         />}
-        {page === "profiles" && <ProfilesPage config={config} status={profileDeviceStatus} syncing={syncing} onSelectProfile={selectProfile} onRenameProfile={renameProfile} onSyncCurrent={sync} onSyncAll={syncAll}/>}
+        {page === "profiles" && <ProfilesPage config={config} syncStates={syncStates} status={profileDeviceStatus} syncing={syncing} onSelectProfile={selectProfile} onRenameProfile={renameProfile} onSyncCurrent={sync} onSyncAll={syncAll}/>}
         {page === "firmware" && <FirmwarePage onPrepareFlash={prepareFirmwareFlash}/>}
         {page === "claude" && <ClaudePage claudeStatus={claudeStatus} usbStatus={status} bleStatus={bleStatus} hooksState={hooksState} activity={activity} installing={hooksInstalling} onOpenConnection={() => setConnectionCenterOpen(true)} onInstallHooks={installHooks} onSendTest={sendTestStatus}/>}
         {page === "speech" && <SpeechPage deviceEvent={voiceDeviceEvent} usbStatus={status} bleStatus={bleStatus} onOpenConnection={() => setConnectionCenterOpen(true)}/>}

@@ -1,6 +1,6 @@
 {
   "name": "vico-keyboard",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "description": "VicoDeck desktop companion for Vico Keyboard",
   "main": "electron/main.cjs",
   "author": "Vico",
@@ -11,7 +11,7 @@
     "test": "node test/claude-monitor.test.cjs",
     "test:oled": "node test/oled-bitmap.test.mjs",
     "test:twin": "node test/twin-protocol.test.mjs",
-    "test:profiles": "node test/profile-protocol.test.mjs && node test/profile-config.test.cjs",
+    "test:profiles": "node test/profile-protocol.test.mjs && node test/profile-config.test.cjs && node test/profile-sync.test.mjs",
     "test:runtime": "node test/runtime-protocol.test.mjs",
     "test:runtime-preview": "node test/oled-runtime-preview.test.mjs",
     "test:animation": "node test/animation-format.test.mjs",
@@ -27,6 +27,7 @@
     "test:firmware": "node test/firmware-service.test.cjs",
     "test:usb": "node test/usb-device.test.cjs",
     "test:ui-wiring": "node test/oled-page-wiring.test.cjs",
+    "test:input": "node test/input-feedback.test.mjs",
     "preview": "vite preview",
     "start": "electron .",
     "dist": "npm run build && electron-builder --win nsis"

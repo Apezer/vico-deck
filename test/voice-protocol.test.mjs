@@ -18,6 +18,7 @@ for (let offset = 69; offset < pcm.length; offset += 23) {
 receiver.accept(buildVoicePacket(VOICE_PACKET.TRANSFER_END, 7, [...uint32(pcm.length), ...uint32(crc)]));
 
 assert.equal(events[0].type, "recording");
+assert.equal(events.filter(event => event.justStopped).length, 1);
 assert.equal(events.at(-1).type, "complete");
 assert.equal(events.at(-1).sampleRate, 16000);
 assert.deepEqual(events.at(-1).wavBytes.slice(44), pcm);

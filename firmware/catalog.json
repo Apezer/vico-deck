@@ -2,22 +2,20 @@
   "schemaVersion": 1,
   "device": "Vico Keyboard",
   "board": "DFRobot FireBeetle 2 ESP32-S3",
-  "generatedAt": "2026-12-05T00:00:00+08:00",
+  "generatedAt": "2026-12-22T00:00:00+08:00",
   "releases": [
     {
-      "id": "vico-keyboard-standard-1.0.10",
-      "version": "1.0.10",
+      "id": "vico-keyboard-standard-1.0.11",
+      "version": "1.0.11",
       "category": "keyboard",
       "channel": "stable",
-      "title": "Vico Keyboard 1.0.10",
-      "publishedAt": "2026-12-05",
-      "description": "增加按键触发渐隐 RGB 灯效，并支持固定颜色或每次按键随机颜色。",
+      "title": "Vico Keyboard 1.0.11",
+      "publishedAt": "2026-12-22",
+      "description": "支持 VicoDeck 实时按键与旋钮反馈，修复旋钮媒体键松开后持续触发的问题。",
       "notes": [
-        "新增第九种 RGB 灯效：按下 KEY1～KEY8 时点亮对应灯珠并缓慢熄灭",
-        "每颗灯珠拥有独立颜色与衰减进度，连续按键时互不干扰",
-        "支持用户选择固定颜色，或在每次按键时生成随机颜色",
-        "亮度控制点亮峰值，速度控制渐隐时长",
-        "设备设置存储升级到 v4，并自动保留 v3 的 OLED 与 RGB 配置"
+        "配合 VicoDeck 0.2.25，通过 USB 或蓝牙 GATT 实时显示按键、组合键和旋钮操作",
+        "修复旋钮按下映射音量加减时，松开后音量仍持续变化的问题",
+        "录音期间暂停普通输入上报，使用语音开始包标识触发按键"
       ],
       "target": {
         "chip": "ESP32-S3",
@@ -28,31 +26,31 @@
       "images": [
         {
           "role": "bootloader",
-          "file": "1.0.10/bootloader.bin",
+          "file": "1.0.11/bootloader.bin",
           "address": 0,
           "size": 15104,
           "sha256": "e01a2300de23c8d601e9f2a37684b5dbc83ae37132d5a8833e23520afd895f92"
         },
         {
           "role": "partitions",
-          "file": "1.0.10/partitions.bin",
+          "file": "1.0.11/partitions.bin",
           "address": 32768,
           "size": 3072,
           "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
         },
         {
           "role": "boot_app0",
-          "file": "1.0.10/boot_app0.bin",
+          "file": "1.0.11/boot_app0.bin",
           "address": 57344,
           "size": 8192,
           "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
         },
         {
           "role": "application",
-          "file": "1.0.10/firmware.bin",
+          "file": "1.0.11/firmware.bin",
           "address": 65536,
-          "size": 714384,
-          "sha256": "1a5507675c27028b959091fba8d90ac74d5496a26fdcb2a892b70a7ea48e8163"
+          "size": 715008,
+          "sha256": "64ce0e5200ec861fcb25cf6d5788421ab50819f62bc66f35fe5ce6ac87e02352"
         }
       ]
     },

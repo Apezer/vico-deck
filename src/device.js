@@ -41,6 +41,13 @@ const OLED_CHUNK_BYTES = 58;
 const RUNTIME_SETTINGS_CHANGED = 0x92;
 const BATTERY_STATUS_CHANGED = 0x93;
 const VOICE_PACKET = 0x94;
+const INPUT_STATE = 0x95;
+
+// USB 与蓝牙仅外层封包不同，物理输入统一为八键位图、旋钮开关、有符号步数。
+function dispatchInput(payload, onInput) {
+  if (payload.length !== 3 || payload[1] > 1) return;
+  onInput({ mask:payload[0] | (payload[1] << 8), steps:(payload[2] << 24) >> 24 });
+}
 
 export function isVicoUsbDevice(device) {
   return device?.vendorId === VICO_USB_VENDOR_ID
@@ -59,7 +66,8 @@ const PROFILE_ERRORS = [
 ];
 
 export class VicoDevice {
-  constructor(onStatus, onFrame = () => {}, onRuntimeSettings = () => {}, onVoice = () => {}) {
+  constructor(onStatus, onFrame = () => {}, onRuntimeSettings = () => {}, onVoice = () => {}, onInput = () => {}) {
+    this.onInput = onInput;
     this.device = null;
     this.onStatus = onStatus;
     this.onFrame = onFrame;
@@ -209,6 +217,7 @@ export class VicoDevice {
     if (event.device !== this.device || event.reportId !== VICO_HID_REPORT_ID) return;
     const parsed = parseHidReport(event.data);
     if (!parsed) return;
+    if (parsed.command === INPUT_STATE) return dispatchInput(parsed.payload, this.onInput);
 
     if (parsed.command === COMMAND.HELLO_ACK) {
       const payload = parsed.payload;
@@ -254,7 +263,7 @@ export class VicoDevice {
           activeProfile: payload.length >= 13 ? payload[12] : 0,
           profileCrcs: Array.from({ length: payload.length >= 13 ? profileCount : 0 }, (_, index) => {
             const offset = 13 + index * 4;
-            if (offset + 4 > payload.length) return 0;
+            if (offset + 4 > payload.length) return null;
             return (
               payload[offset] |
               (payload[offset + 1] << 8) |
@@ -427,7 +436,7 @@ export class VicoDevice {
     }
     const ack = await this.requestCommand(PROFILE_COMMAND.COMMIT, [slot, activate ? 1 : 0, ...uint32ToBytes(crc)], 3500);
 
-    const profileCrcs = [...(this.connectedStatus.profileCrcs || Array(5).fill(0))];
+    const profileCrcs = [...(this.connectedStatus.profileCrcs || [])];
     profileCrcs[slot] = crc;
     this.publishProfileStatus({ profileCrcs, activeProfile:ack.activeProfile });
     return { slot, crc, activeProfile:ack.activeProfile, profileCrcs };
@@ -539,7 +548,8 @@ export class VicoDevice {
 }
 
 export class VicoBleDevice {
-  constructor(onStatus, onAck, onRuntimeSettings = () => {}, onVoice = () => {}) {
+  constructor(onStatus, onAck, onRuntimeSettings = () => {}, onVoice = () => {}, onInput = () => {}) {
+    this.onInput = onInput;
     this.connectedStatus = null;
     this.sessionActive = false;
     this.onStatus = onStatus;
@@ -583,7 +593,8 @@ export class VicoBleDevice {
       protocolVersion:0,
       profileCount:0,
       activeProfile:null,
-      profileCrcs:[]
+      profileCrcs:[],
+      profilesLoading:true
     };
     this.sessionActive = true;
     this.onStatus(this.connectedStatus);
@@ -626,6 +637,7 @@ export class VicoBleDevice {
   }
 
   handleProfilePacket({ command, payload }) {
+    if (command === INPUT_STATE) return dispatchInput(payload, this.onInput);
     if (command === PROFILE_COMMAND.ACTIVE_CHANGED && payload.length >= 1) {
       this.publishProfileStatus({ activeProfile:payload[0] });
       return;
@@ -701,8 +713,8 @@ export class VicoBleDevice {
   async refreshProfileInfo() {
     const hello = await this.requestProfileCommand(PROFILE_COMMAND.HELLO);
     const profileCount = Math.min(5, hello.profileCount);
-    const profileCrcs = Array(profileCount).fill(0);
-    this.publishProfileStatus({ ...hello, profileCount, profileCrcs });
+    const profileCrcs = Array(profileCount).fill(null);
+    this.publishProfileStatus({ ...hello, profileCount });
     for (let slot = 0; slot < profileCount; slot += 1) {
       const item = await this.requestProfileCommand(PROFILE_COMMAND.GET_CRC, [slot]);
       profileCrcs[item.slot] = item.crc;
@@ -712,7 +724,13 @@ export class VicoBleDevice {
   }
 
   async initializeSession() {
-    await this.refreshProfileInfo().catch(() => {});
+    try {
+      await this.refreshProfileInfo();
+    } catch {
+      // 保留蓝牙连接，允许用户手动写入或重新连接后再检查。
+    } finally {
+      this.publishProfileStatus({ profilesLoading:false });
+    }
     await this.setVoiceSession(true).catch(() => {});
   }
 
@@ -798,7 +816,7 @@ export class VicoBleDevice {
       [slot, activate ? 1 : 0, ...uint32ToBytes(crc)],
       4000
     );
-    const profileCrcs = [...(this.connectedStatus.profileCrcs || Array(profileCount).fill(0))];
+    const profileCrcs = [...(this.connectedStatus.profileCrcs || [])];
     profileCrcs[slot] = crc;
     this.publishProfileStatus({ profileCrcs, activeProfile:ack.activeProfile });
     return { slot, crc, activeProfile:ack.activeProfile, profileCrcs };

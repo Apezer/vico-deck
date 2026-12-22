@@ -113,7 +113,9 @@ export class VoiceTransferReceiver {
         return true;
       }
       this.pcm = new Uint8Array(this.maximumBytes);
-      this.onEvent({ type:"recording", sessionId, sampleRate:this.sampleRate, maxSeconds, codec:"pcm16" });
+      const triggerKey = bytes[9];
+      this.onEvent({ type:"recording", sessionId, sampleRate:this.sampleRate, maxSeconds, codec:"pcm16",
+        ...(triggerKey >= 1 && triggerKey <= 9 ? { triggerKey } : {}) });
       return true;
     }
     if (type === VOICE_PACKET.RECORDING_STOPPED && bytes.length >= 15) {
@@ -135,6 +137,7 @@ export class VoiceTransferReceiver {
         received:this.receivedBytes,
         total,
         progress:total ? this.receivedBytes / total : 1,
+        justStopped:true,
         recording:false
       });
       return true;
