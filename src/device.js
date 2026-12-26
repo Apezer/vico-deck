@@ -17,6 +17,7 @@ import {
 } from "./profile-protocol.js";
 import { buildVoiceSessionPacket, parseRuntimeSettingsPacket } from "./runtime-protocol.js";
 import { VoiceTransferReceiver } from "./voice-protocol.js";
+import { NativeVoice, findVicoMicrophone } from "./native-voice.js";
 import {
   ANIMATION_CHUNK_BYTES,
   ANIMATION_COMMAND,
@@ -24,9 +25,10 @@ import {
   uint32Bytes,
   validateAnimationForUpload
 } from "./animation-protocol.js";
+import keyboard from "../shared/usb-keyboard.json" with { type:"json" };
 
-const VICO_USB_VENDOR_ID = 0x3343;
-const VICO_USB_PRODUCT_ID = 0x83cf;
+const VICO_USB_VENDOR_ID = Number(keyboard.vendorId);
+const VICO_USB_PRODUCT_ID = Number(keyboard.productId);
 const VICO_VENDOR_USAGE_PAGE = 0xff00;
 const VICO_VENDOR_USAGE = 0x01;
 const COMMAND = {
@@ -35,6 +37,7 @@ const COMMAND = {
   OLED_BITMAP: 0x21,
   COMMIT: 0x30,
   RUNTIME_UPDATE: 0x40,
+  SET_USB_MIC: 0x41,
   ...ANIMATION_COMMAND
 };
 const OLED_CHUNK_BYTES = 58;
@@ -42,6 +45,7 @@ const RUNTIME_SETTINGS_CHANGED = 0x92;
 const BATTERY_STATUS_CHANGED = 0x93;
 const VOICE_PACKET = 0x94;
 const INPUT_STATE = 0x95;
+const NATIVE_VOICE = 0x96;
 
 // USB 与蓝牙仅外层封包不同，物理输入统一为八键位图、旋钮开关、有符号步数。
 function dispatchInput(payload, onInput) {
@@ -50,12 +54,18 @@ function dispatchInput(payload, onInput) {
 }
 
 export function isVicoUsbDevice(device) {
+  const name = device?.productName?.trim().toLowerCase();
+  const composite = name === keyboard.interfaceName.toLowerCase();
   return device?.vendorId === VICO_USB_VENDOR_ID
     && device?.productId === VICO_USB_PRODUCT_ID
-    && /^vico keyboard$/i.test(device?.productName || "")
-    && device.collections?.some(
+    && (name === keyboard.name.toLowerCase() || composite)
+    && !!device.collections?.some(
       (collection) => collection.usagePage === VICO_VENDOR_USAGE_PAGE
         && collection.usage === VICO_VENDOR_USAGE
+        // TinyUSB HID 是通用接口名，必须同时具备 Vico 的双向报告才能发送 HELLO。
+        && (!composite || [collection.inputReports, collection.outputReports].every(
+          reports => reports?.some(report => report.reportId === VICO_HID_REPORT_ID)
+        ))
     );
 }
 
@@ -66,7 +76,9 @@ const PROFILE_ERRORS = [
 ];
 
 export class VicoDevice {
-  constructor(onStatus, onFrame = () => {}, onRuntimeSettings = () => {}, onVoice = () => {}, onInput = () => {}) {
+  constructor(onStatus, onFrame = () => {}, onRuntimeSettings = () => {}, onVoice = () => {}, onInput = () => {}, recorder = null) {
+    this.nativeVoice = recorder ? new NativeVoice(recorder, onVoice) : null;
+    this.refreshMicrophone = this.refreshMicrophone.bind(this);
     this.onInput = onInput;
     this.device = null;
     this.onStatus = onStatus;
@@ -129,7 +141,7 @@ export class VicoDevice {
       throw new Error("所选设备不是 Vico Keyboard，连接已取消");
     }
 
-    this.onStatus({ state: "connecting", name: device.productName || "Vico Keyboard" });
+    this.onStatus({ state: "connecting", name: device.productName });
     try {
       if (!device.opened) await device.open();
       this.device?.removeEventListener("inputreport", this.handleInputReport);
@@ -138,25 +150,14 @@ export class VicoDevice {
       this.twinReceiver.reset();
 
       const info = await this.performHandshake();
-      await this.send(COMMAND.DISPLAY_SUBSCRIBE, [1]);
-
-      this.onStatus({
-        state: "connected",
-        name: device.productName || "Vico Keyboard",
-        vendorId: device.vendorId,
-        productId: device.productId,
-        firmwareVersion: info.firmwareVersion,
-        protocolVersion: info.protocolVersion,
-        profileCount: info.profileCount,
-        activeProfile: info.activeProfile,
-        profileCrcs: info.profileCrcs,
-        batteryPercent: info.batteryPercent,
-        batteryMillivolts: info.batteryMillivolts,
-        animation:info.animation
-      });
+      // Windows 有时先枚举 HID，稍后才出现音频输入。未找到唯一设备时保留 PCM。
+      this.micId = info.nativeMic && this.nativeVoice ? await findVicoMicrophone().catch(() => null) : null;
+      await this.send(COMMAND.DISPLAY_SUBSCRIBE, this.micId ? [1, 1] : [1]);
       this.connectedStatus = {
+        nativeMic:info.nativeMic,
+        nativeVoiceReady:Boolean(this.micId),
         state: "connected",
-        name: device.productName || "Vico Keyboard",
+        name: keyboard.name,
         vendorId: device.vendorId,
         productId: device.productId,
         firmwareVersion: info.firmwareVersion,
@@ -168,6 +169,11 @@ export class VicoDevice {
         batteryMillivolts: info.batteryMillivolts,
         animation:info.animation
       };
+      this.onStatus(this.connectedStatus);
+      if (info.nativeMic && this.nativeVoice) {
+        navigator.mediaDevices?.addEventListener?.("devicechange", this.refreshMicrophone);
+        void this.refreshMicrophone();
+      }
       return this.connectedStatus;
     } catch (error) {
       device.removeEventListener("inputreport", this.handleInputReport);
@@ -178,6 +184,40 @@ export class VicoDevice {
       this.onStatus({ state: "disconnected" });
       throw error;
     }
+  }
+
+  async refreshMicrophone() {
+    clearTimeout(this.micRetry);
+    const device = this.device;
+    if (!device || !this.connectedStatus?.nativeMic) return;
+    const id = await findVicoMicrophone().catch(() => null);
+    if (this.device !== device || id === this.micId) return;
+    this.nativeVoice.cancel("麦克风设备发生变化，录音已取消");
+    try {
+      await this.send(COMMAND.DISPLAY_SUBSCRIBE, [1, id ? 1 : 0]);
+      if (device !== this.device) return;
+      this.micId = id;
+      this.publishProfileStatus({ nativeVoiceReady:Boolean(id) });
+    } catch {
+      // 正在传输 PCM 或动画时不改变本次传输路径。
+      if (this.device === device && (this.voiceExclusive || this.animationUploading)) {
+        this.micRetry = setTimeout(this.refreshMicrophone, 1000);
+      }
+    }
+  }
+
+  resetMicrophone() {
+    clearTimeout(this.micRetry);
+    navigator.mediaDevices?.removeEventListener?.("devicechange", this.refreshMicrophone);
+    this.nativeVoice?.cancel("USB 已断开，录音已取消");
+    if (this.nativeVoice) this.nativeVoice.sequence = null;
+    this.micId = null;
+  }
+
+  async setNativeMicrophone(enabled) {
+    if (typeof this.connectedStatus?.nativeMic !== "boolean") throw new Error("请通过 USB 连接支持麦克风设置的固件");
+    if (this.nativeVoice?.session) throw new Error("请先停止录音");
+    await this.requestCommand(COMMAND.SET_USB_MIC, [1, enabled ? 1 : 0]);
   }
 
   async performHandshake() {
@@ -218,6 +258,9 @@ export class VicoDevice {
     const parsed = parseHidReport(event.data);
     if (!parsed) return;
     if (parsed.command === INPUT_STATE) return dispatchInput(parsed.payload, this.onInput);
+    if (parsed.command === NATIVE_VOICE && parsed.payload.length === 2) {
+      return this.nativeVoice?.receive(parsed.payload, this.micId);
+    }
 
     if (parsed.command === COMMAND.HELLO_ACK) {
       const payload = parsed.payload;
@@ -254,6 +297,7 @@ export class VicoDevice {
             }
           : { supported:false, maximumBytes:0, stored:false, storedBytes:0, storedCrc:0 };
         this.helloResolver?.({
+          nativeMic:payload[animationOffset + 14] & 0x80 ? Boolean(payload[animationOffset + 14] & 1) : null,
           protocolVersion: payload[0],
           width: payload[1],
           height: payload[2],
@@ -333,6 +377,7 @@ export class VicoDevice {
 
   handleDisconnect(event) {
     if (event.device === this.device) {
+      this.resetMicrophone();
       this.device.removeEventListener("inputreport", this.handleInputReport);
       this.device = null;
       this.twinReceiver.reset();
@@ -348,6 +393,7 @@ export class VicoDevice {
   }
 
   async disconnect() {
+    this.resetMicrophone();
     const device = this.device;
     this.device = null;
     this.twinReceiver.reset();

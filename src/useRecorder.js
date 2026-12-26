@@ -41,7 +41,7 @@ export function encodeWav(chunks, sampleRate, sampleCount) {
  * 使用电脑麦克风录音，并在停止时返回 WAV 字节流。
  * 音频仅保存在内存中，完成或取消后会立即释放麦克风和 AudioContext。
  */
-export function useRecorder() {
+export function useRecorder({ monitor = true } = {}) {
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [level, setLevel] = useState(0);
@@ -51,10 +51,14 @@ export function useRecorder() {
     const state = active.current;
     if (!state) return;
     clearInterval(state.timer);
+    state.processor.onaudioprocess = null;
     state.processor.disconnect();
     state.source.disconnect();
     state.mute.disconnect();
-    state.stream.getTracks().forEach((track) => track.stop());
+    state.stream.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
     state.context.close().catch(() => {});
     active.current = null;
     setRecording(false);
@@ -63,8 +67,9 @@ export function useRecorder() {
 
   useEffect(() => () => release(), []);
 
-  async function start(deviceId, onComplete, onError, maxSeconds = 600) {
+  async function start(deviceId, onComplete, onError, maxSeconds = 600, { signal, sampleRate } = {}) {
     if (active.current) return;
+    signal?.throwIfAborted();
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         ...(deviceId ? { deviceId:{ exact:deviceId } } : {}),
@@ -74,11 +79,23 @@ export function useRecorder() {
       video:false
     });
 
+    let context;
+    const cancelOpening = () => {
+      stream.getTracks().forEach(track => track.stop());
+      context?.close().catch(() => {});
+    };
     try {
-      const context = new AudioContext();
+      // 打开设备是异步的，短按或拔线后迟到的流不得继续录音。
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", cancelOpening, { once:true });
+      context = new AudioContext(sampleRate ? { sampleRate } : {});
       await context.resume();
+      signal?.throwIfAborted();
+      if (!stream.getAudioTracks().some(track => track.readyState === "live")) {
+        throw new Error("麦克风已断开，录音已取消");
+      }
       const source = context.createMediaStreamSource(stream);
-      const processor = context.createScriptProcessor(4096, 1, 1);
+      const processor = context.createScriptProcessor(sampleRate === 16000 ? 1024 : 4096, 1, 1);
       const mute = context.createGain();
       mute.gain.value = 0;
       const chunks = [];
@@ -87,6 +104,14 @@ export function useRecorder() {
       const startedAt = Date.now();
       const state = { stream, context, source, processor, mute, timer:null, finish:null };
       active.current = state;
+      for (const track of stream.getAudioTracks()) {
+        track.onended = () => {
+          if (active.current !== state) return;
+          stopped = true;
+          release();
+          onError(new Error("麦克风已断开，录音已取消"));
+        };
+      }
 
       processor.onaudioprocess = (event) => {
         if (stopped) return;
@@ -100,7 +125,7 @@ export function useRecorder() {
         }
         chunks.push(pcm);
         sampleCount += pcm.length;
-        setLevel(Math.min(1, peak * 3));
+        if (monitor) setLevel(Math.min(1, peak * 3));
       };
 
       source.connect(processor);
@@ -124,15 +149,18 @@ export function useRecorder() {
       };
       state.timer = setInterval(() => {
         const elapsed = (Date.now() - startedAt) / 1000;
-        setSeconds(Math.floor(elapsed));
+        if (monitor) setSeconds(Math.floor(elapsed));
         if (elapsed >= maxSeconds) state.finish();
       }, 100);
       setSeconds(0);
       setRecording(true);
     } catch (error) {
       stream.getTracks().forEach((track) => track.stop());
-      release();
+      if (active.current?.stream === stream) release();
+      else context?.close().catch(() => {});
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancelOpening);
     }
   }
 
@@ -140,5 +168,5 @@ export function useRecorder() {
     active.current?.finish?.();
   }
 
-  return { recording, seconds, level, start, stop };
+  return { recording, seconds, level, start, stop, cancel:release };
 }

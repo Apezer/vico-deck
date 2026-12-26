@@ -20,7 +20,7 @@ const { autoUpdater } = require("electron-updater");
 const { UpdateService } = require("./update-service.cjs");
 const { OnlinePresenceService } = require("./online-presence-service.cjs");
 const { FirmwareService } = require("./firmware-service.cjs");
-const { parseUsbId, isVicoFirmwarePort } = require("./usb-device.cjs");
+const { parseUsbId, isVicoFirmwarePort, isVicoHidCandidate } = require("./usb-device.cjs");
 
 // 为 Windows 任务栏和通知中心设置稳定的应用标识，避免沿用 Electron 默认分组。
 if (process.platform === "win32") app.setAppUserModelId("com.vico.keyboard");
@@ -53,8 +53,6 @@ let rendererFailureDialogOpen = false;
 let updateService;
 let firmwareService;
 let onlinePresenceService;
-const VICO_USB_VENDOR_ID = 0x3343;
-const VICO_USB_PRODUCT_ID = 0x83cf;
 let latestClaudeStatus = {
   state: "offline",
   tool: "",
@@ -190,9 +188,7 @@ function requestDeviceSelection(type, devices, callback) {
   const allowedDevices = devices.filter((device) => {
     if (type === "bluetooth") return /^vico keyboard$/i.test(device.deviceName || "");
     if (type === "serial") return isVicoFirmwarePort(device);
-    return Number(device.vendorId) === VICO_USB_VENDOR_ID
-      && Number(device.productId) === VICO_USB_PRODUCT_ID
-      && /^vico keyboard$/i.test(device.productName || "");
+    return isVicoHidCandidate(device);
   });
   const normalized = allowedDevices.map((device) => {
     const isBluetooth = type === "bluetooth";
@@ -201,7 +197,7 @@ function requestDeviceSelection(type, devices, callback) {
       ? device.deviceName
       : isSerial
         ? device.displayName || device.portName
-        : device.productName;
+        : device.productName || device.name;
     const vendorId = parseUsbId(device.vendorId);
     const productId = parseUsbId(device.productId);
     return {
@@ -1016,7 +1012,7 @@ ipcMain.handle("speech:shortcut:state", (_event, value = {}) => speechResult(asy
     updateSpeechOverlay(
       "recording",
       "正在录音",
-      keyboardSource ? "松开小键盘旋钮后停止并识别" : `松开 ${shortcutLabel()} 后停止并识别`
+      keyboardSource ? "松开小键盘语音键后停止并识别" : `松开 ${shortcutLabel()} 后停止并识别`
     );
   } else if (state === "processing") {
     speechShortcutState = "processing";

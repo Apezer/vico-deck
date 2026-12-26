@@ -12,6 +12,7 @@ import FirmwarePage from "./FirmwarePage";
 import DeviceConnectionCenter, { ConnectionNotice } from "./DeviceConnectionCenter";
 import { AUTO_CONNECT_INTERVALS, AutoConnectionManager } from "./auto-connection";
 import GlobalSpeechController from "./GlobalSpeechController";
+import { useRecorder } from "./useRecorder";
 import LiveOledCanvas from "./LiveOledCanvas";
 import OledPixelCanvas from "./OledPixelCanvas";
 import { OLED_CONTENT_OPTIONS, renderRuntimePreview } from "./oled-runtime-preview";
@@ -277,7 +278,7 @@ function DeviceSelectionDialog({ request, onSelect }) {
           ? "这里只显示名称为 Vico Keyboard 的设备。"
           : serial
             ? "这里只显示 Espressif 或 Vico 的 USB 串口；选择后还会验证芯片必须为 ESP32-S3。"
-            : "这里只显示通过 Vico 产品名和 USB VID/PID 双重验证的设备，其他键盘会被自动忽略。"}
+            : "带 USB 麦克风的键盘可能显示为 TinyUSB HID，选择后会自动验证 Vico 固件身份。"}
       </p>
       {serial && <div className="device-picker-port-tip" role="note">
         <AlertTriangle aria-hidden="true"/>
@@ -1143,6 +1144,8 @@ export default function App() {
   const inputRef = useRef(null);
   const [voiceDeviceEvent, setVoiceDeviceEvent] = useState(null);
   const [voiceTransferActive, setVoiceTransferActive] = useState(false);
+  const nativeRecorder = useRecorder({ monitor:false });
+  const [changingMic, setChangingMic] = useState(false);
   const [autoConnection, setAutoConnection] = useState({ state:"idle", intervalSeconds:30, nextAttemptAt:null });
   const deviceRef = useRef(null);
   const bleDeviceRef = useRef(null);
@@ -1165,12 +1168,13 @@ export default function App() {
     };
     const receiveVoiceEvent = (source, event) => {
       // 新固件在录音开始时附带触发键；按住期间不抢走按键页，松开后再展示识别进度。
-      if (event.type === "recording" && event.triggerKey) {
+      if (!event.native && event.type === "recording" && event.triggerKey) {
         inputRef.current?.(source, { mask:1 << (event.triggerKey - 1), timeout:event.maxSeconds * 1000 + 1500 });
-      } else if (event.justStopped || event.type === "error" || event.type === "complete") {
+      } else if (!event.native && (event.justStopped || event.type === "error" || event.type === "complete")) {
         inputRef.current?.(source, { mask:0 });
       }
-      setVoiceTransferActive(event.type === "recording" || event.type === "transfer");
+      // UAC 音频不占用 Vendor HID，允许 OLED、按键与配置同步继续运行。
+      setVoiceTransferActive(!event.native && (event.type === "recording" || event.type === "transfer"));
       setVoiceDeviceEvent({ ...event, receivedAt:Date.now() });
       if (event.type === "recording") {
         window.vico?.speech?.updateShortcutState?.({ state:"recording", source:"keyboard" });
@@ -1186,7 +1190,7 @@ export default function App() {
       }
     };
     deviceRef.current = new VicoDevice(setStatus, setLiveOledFrame, receiveRuntimeSettings,
-      event => receiveVoiceEvent("usb", event), input => inputRef.current?.("usb", input));
+      event => receiveVoiceEvent("usb", event), input => inputRef.current?.("usb", input), nativeRecorder);
     bleDeviceRef.current = new VicoBleDevice(setBleStatus, () => {}, receiveRuntimeSettings,
       event => receiveVoiceEvent("ble", event), input => inputRef.current?.("ble", input));
     autoConnectionRef.current = new AutoConnectionManager({
@@ -1258,6 +1262,7 @@ export default function App() {
       removeSystemListener?.();
       removeDeviceSelectionListener?.();
       navigator.hid?.removeEventListener("connect", handleUsbAvailable);
+      deviceRef.current?.resetMicrophone();
       autoConnectionRef.current?.stop();
     };
   }, []);
@@ -1407,7 +1412,44 @@ export default function App() {
       setToast(error.message);
     }
   };
+  const changeNativeMic = async (enabled) => {
+    if (changingMic || voiceTransferActive || nativeRecorder.recording || syncing || animationUploading) return;
+    const manager = autoConnectionRef.current;
+    const usb = deviceRef.current;
+    const current = usb.connectedStatus?.nativeMic;
+    if (typeof current !== "boolean" || current === enabled) return;
+    setChangingMic(true);
+    // 暂停常规重连，避免设备枚举期间抢先尝试蓝牙。
+    manager.pauseForManualDisconnect();
+    try {
+      await usb.setNativeMicrophone(enabled);
+      await usb.disconnect();
+      const deadline = Date.now() + 15000;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      while (Date.now() < deadline) {
+        const devices = (await navigator.hid.getDevices()).filter(isVicoUsbDevice);
+        if (devices.length > 1) break;
+        if (devices.length === 1) {
+          const info = await usb.open(devices[0]).catch(() => null);
+          if (info) {
+            if (info.nativeMic !== enabled) throw new Error("键盘已重连，但麦克风设置未生效");
+            setToast(enabled ? "已开启 Windows 原生麦克风" : "已切换到 USB HID 语音输入");
+            return;
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 600));
+      }
+      setToast("设置已发送，请从连接设备中重新选择 USB 小键盘");
+    } catch (error) {
+      setToast(error.message);
+    } finally {
+      manager.beginManualConnect();
+      manager.finishManualConnect(Boolean(usb.connectedStatus), "usb");
+      setChangingMic(false);
+    }
+  };
   const connect = async () => {
+    if (changingMic) return false;
     autoConnectionRef.current?.beginManualConnect();
     try {
       await deviceRef.current.request();
@@ -1450,6 +1492,7 @@ export default function App() {
   const sync = () => syncProfiles(false);
   const syncAll = () => syncProfiles(true);
   const connectBle = async () => {
+    if (changingMic) return false;
     autoConnectionRef.current?.beginManualConnect();
     setBleConnecting(true);
     try {
@@ -1601,7 +1644,10 @@ export default function App() {
         {page === "profiles" && <ProfilesPage config={config} syncStates={syncStates} status={profileDeviceStatus} syncing={syncing} onSelectProfile={selectProfile} onRenameProfile={renameProfile} onSyncCurrent={sync} onSyncAll={syncAll}/>}
         {page === "firmware" && <FirmwarePage onPrepareFlash={prepareFirmwareFlash}/>}
         {page === "claude" && <ClaudePage claudeStatus={claudeStatus} usbStatus={status} bleStatus={bleStatus} hooksState={hooksState} activity={activity} installing={hooksInstalling} onOpenConnection={() => setConnectionCenterOpen(true)} onInstallHooks={installHooks} onSendTest={sendTestStatus}/>}
-        {page === "speech" && <SpeechPage deviceEvent={voiceDeviceEvent} usbStatus={status} bleStatus={bleStatus} onOpenConnection={() => setConnectionCenterOpen(true)}/>}
+        {page === "speech" && <SpeechPage deviceEvent={voiceDeviceEvent} usbStatus={status} bleStatus={bleStatus}
+          onConsumed={event => setVoiceDeviceEvent(current => current === event ? null : current)}
+          onOpenConnection={() => setConnectionCenterOpen(true)} onChangeNativeMic={changeNativeMic}
+          changingMic={changingMic} micLocked={voiceTransferActive || nativeRecorder.recording || syncing || animationUploading}/>}
         {page === "settings" && <SettingsPage config={config} setConfig={setConfig} version={version} autoConnection={autoConnection} usbStatus={status} bleStatus={bleStatus} onRetryAutoConnection={() => autoConnectionRef.current?.retryNow()}/>}
       </div>
     </main>

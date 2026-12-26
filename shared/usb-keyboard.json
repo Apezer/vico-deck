@@ -1,0 +1,6 @@
+{
+  "vendorId": "0x3343",
+  "productId": "0x83cf",
+  "name": "Vico Keyboard",
+  "interfaceName": "TinyUSB HID"
+}

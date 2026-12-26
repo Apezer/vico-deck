@@ -45,6 +45,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $manifest = "releases/$version"
+          if (Test-Path "$manifest/SHA256SUMS") {
+            if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag and package versions differ" }
+            # NSIS 重新构建的字节可能不同，发布与自动更新服务器完全一致的安装包。
+            $installer = "VicoDeck-Setup-$version.exe"
+            $assets = @($installer, "$installer.blockmap", "latest.yml")
+            $checksums = Get-Content "$manifest/SHA256SUMS"
+            foreach ($file in $assets) {
+              curl.exe -fsS --retry 2 --connect-timeout 20 --max-time 1200 "https://update.zheng2005.xyz/$file" -o $file
+              if ($LASTEXITCODE) { throw "Download failed: $file" }
+              $hash = (Get-FileHash -Algorithm SHA256 $file).Hash
+              if ($checksums -notcontains "$hash  $file") { throw "Checksum mismatch: $file" }
+            }
+            Copy-Item $installer "VicoDeck-Setup-Windows.exe"
+            gh release create $env:GITHUB_REF_NAME --verify-tag --title "VicoDeck $version" --notes-file "$manifest/notes.md" @assets "VicoDeck-Setup-Windows.exe"
+            if ($LASTEXITCODE) { throw "Release failed" }
+            exit 0
+          }
           $installer = Get-ChildItem release -Filter "*Setup*.exe" | Select-Object -First 1
           Copy-Item $installer.FullName "release/VicoDeck-Setup-Windows.exe"
-          gh release upload "${{ github.ref_name }}" "release/VicoDeck-Setup-Windows.exe" --clobber
+          gh release upload $env:GITHUB_REF_NAME "release/VicoDeck-Setup-Windows.exe" --clobber

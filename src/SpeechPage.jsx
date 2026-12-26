@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
-  AudioLines, Bluetooth, Check, CircleHelp, Cloud, Copy, Download, KeyRound,
-  LoaderCircle, Mic, Radio, Square, Trash2, Upload, X
+  AlertTriangle, AudioLines, Bluetooth, Check, CircleHelp, Cloud, Copy, Download,
+  LoaderCircle, Mic, Radio, RefreshCw, Square, Trash2, Upload, X
 } from "lucide-react";
 import { useRecorder } from "./useRecorder";
 
@@ -49,7 +50,65 @@ function shortcutLabel(value) {
     .replaceAll("+", " + ");
 }
 
-export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenConnection }) {
+function NativeMicSwitch({ enabled, disabled, onChange }) {
+  const dialog = useRef(null);
+  const cancelButton = useRef(null);
+  const action = enabled ? "关闭" : "开启";
+
+  // 弹窗期间如果设备断开、状态改变或开始录音，原先的确认不再有效。
+  useEffect(() => {
+    dialog.current.close();
+  }, [disabled, enabled]);
+
+  const open = () => {
+    dialog.current.showModal();
+    cancelButton.current.focus();
+  };
+  const close = () => dialog.current.close();
+  const confirm = () => {
+    if (disabled || !dialog.current.open) return;
+    close();
+    onChange(!enabled);
+  };
+
+  return <>
+    <button type="button" role="switch" aria-label="Windows 原生麦克风" aria-checked={enabled}
+      aria-haspopup="dialog" className={`toggle ${enabled ? "on" : ""}`} disabled={disabled} onClick={open}>
+      <span/>
+    </button>
+    {createPortal(<dialog ref={dialog} className="mic-confirm" aria-labelledby="mic-confirm-title"
+      aria-describedby="mic-confirm-detail mic-confirm-warning"
+      onClick={event => { if (event.target === event.currentTarget) close(); }}>
+      <section className="device-picker">
+        <div className="device-picker-head">
+          <div className="device-picker-icon"><Mic/></div>
+          <div><span>USB MICROPHONE</span><h2 id="mic-confirm-title">{action} Windows 原生麦克风？</h2></div>
+          <button type="button" className="ghost square" aria-label="关闭弹窗" onClick={close}><X size={19}/></button>
+        </div>
+        <p className="device-picker-help" id="mic-confirm-detail">{enabled
+          ? "Windows 将移除小键盘麦克风。按住说话仍可使用，音频改由 USB HID 传输。"
+          : "Windows 应用将可以直接使用小键盘麦克风，无需按住语音键。"}
+        </p>
+        <div className="device-picker-port-tip" id="mic-confirm-warning">
+          <AlertTriangle aria-hidden="true"/>
+          <div>
+            <b>需要重启小键盘</b>
+            <span>切换会改变 USB 设备描述符。小键盘重启后，Windows 会重新识别设备。</span>
+            <span>请先结束录音或通话，保持 USB 连接。VicoDeck 会尝试自动重连。</span>
+          </div>
+        </div>
+        <div className="device-picker-foot">
+          <button type="button" ref={cancelButton} className="secondary" onClick={close}>取消</button>
+          <button type="button" className="primary" onClick={confirm} disabled={disabled}>
+            <RefreshCw size={14}/>{action}并重启
+          </button>
+        </div>
+      </section>
+    </dialog>, document.body)}
+  </>;
+}
+
+export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenConnection, changingMic, micLocked, onChangeNativeMic, onConsumed }) {
   const [cloud, setCloud] = useState(null);
   const [apiKey, setApiKey] = useState("");
   const [providerConfig, setProviderConfig] = useState({});
@@ -65,9 +124,18 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
   const [microphones, setMicrophones] = useState([]);
   const [microphoneId, setMicrophoneId] = useState(() => localStorage.getItem("vico-speech-microphone") || "");
   const [startingRecorder, setStartingRecorder] = useState(false);
-  const handledSession = useRef(0);
+  const handledSession = useRef(null);
+  const [cloudChecked, setCloudChecked] = useState(false);
   const recorder = useRecorder();
   const connected = usbStatus.state === "connected" || bleStatus.state === "connected";
+  const usb = usbStatus.state === "connected";
+  const canSetMic = usb && typeof usbStatus.nativeMic === "boolean";
+  const micHint = changingMic ? "小键盘正在重启，等待 USB 重新连接…"
+    : !usb ? "请通过 USB 连接小键盘后设置。蓝牙录音不受影响。"
+    : !canSetMic ? "当前固件不支持切换，请先升级键盘固件。"
+    : !usbStatus.nativeMic ? "开启后可在会议、录音等应用中选择小键盘麦克风。"
+    : usbStatus.nativeVoiceReady ? "按住语音键通过系统录音，其他应用也可直接使用麦克风。"
+    : "未找到唯一的 Vico 麦克风，按住说话暂用 USB HID。";
   const activeProvider = cloud?.providers?.find((provider) => provider.id === cloud.provider);
 
   const refreshMicrophones = async () => {
@@ -95,6 +163,8 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
         : `请先配置${value.providerName || "语音服务商"}，或先录音稍后识别`);
     }).catch((reason) => {
       if (active) setError(reason.message);
+    }).finally(() => {
+      if (active) setCloudChecked(true);
     });
     const removeProgress = window.vico?.speech?.onProgress?.((value) => {
       if (value?.message) setStatus(value.message);
@@ -170,8 +240,10 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
       setStatus("键盘录音失败");
       return;
     }
-    if (deviceEvent.type === "complete" && handledSession.current !== deviceEvent.sessionId) {
-      handledSession.current = deviceEvent.sessionId;
+    // 从其他页面松开语音键时，先等服务配置加载完成；消费一次，避免再次进入页面重复粘贴。
+    if (deviceEvent.type === "complete" && cloudChecked && handledSession.current !== deviceEvent) {
+      handledSession.current = deviceEvent;
+      onConsumed?.(deviceEvent);
       setProgress(1);
       setPending(deviceEvent);
       if (cloud?.configured) transcribeBytes(deviceEvent);
@@ -180,7 +252,7 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
         window.vico.speech.updateShortcutState({ state:"error", source:"keyboard", message:"请先在软件中配置当前语音服务商" });
       }
     }
-  }, [deviceEvent, cloud?.configured]);
+  }, [deviceEvent, cloudChecked, cloud?.configured]);
 
   const handleRecorderError = (reason) => {
     const messages = {
@@ -347,11 +419,13 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
 
         <div className="speech-device-line">
           <Radio size={14}/>
-          <span>{connected ? `${usbStatus.state === "connected" ? "USB" : "BLE"} 键盘语音通道已连接` : "键盘麦克风通道未连接（不影响电脑录音）"}</span>
-          {!connected && <button onClick={onOpenConnection}><Bluetooth size={14}/>连接设备</button>}
+          <span>{changingMic ? "正在切换麦克风…" : connected ? `${usb ? (usbStatus.nativeVoiceReady ? "USB 原生麦克风" : "USB HID") : "蓝牙 GATT"} · 按住语音键录音，松开识别` : "键盘麦克风未连接"}</span>
+          {!usb && !changingMic && <button onClick={onOpenConnection}><Bluetooth size={14}/>连接设备</button>}
         </div>
         <div className="speech-instruction">
-          <KeyRound/><div><b>可选：键盘麦克风</b><span>固件支持时，按住旋钮录音，松开后也会自动识别</span></div>
+          <Mic/><div><b>Windows 原生麦克风</b><span>{micHint}</span></div>
+          <NativeMicSwitch enabled={!!usbStatus.nativeMic} onChange={onChangeNativeMic}
+            disabled={!canSetMic || changingMic || micLocked || busy || recorder.recording || startingRecorder}/>
         </div>
         {pending && !busy && <button className="primary speech-recognize" disabled={!cloud?.configured} onClick={() => transcribeBytes(pending)}><Cloud size={15}/>识别刚才的录音</button>}
         <button className="secondary speech-import" disabled={busy || recorder.recording || !cloud?.configured} onClick={importAudio}><Upload size={15}/>导入本地音频识别</button>

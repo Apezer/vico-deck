@@ -2,20 +2,20 @@
   "schemaVersion": 1,
   "device": "Vico Keyboard",
   "board": "DFRobot FireBeetle 2 ESP32-S3",
-  "generatedAt": "2026-12-26T00:00:00+08:00",
+  "generatedAt": "2026-12-26T23:52:00+08:00",
   "releases": [
     {
-      "id": "vico-keyboard-standard-1.0.12",
-      "version": "1.0.12",
+      "id": "vico-keyboard-standard-1.0.13",
+      "version": "1.0.13",
       "category": "keyboard",
       "channel": "stable",
-      "title": "Vico Keyboard 1.0.12",
+      "title": "Vico Keyboard 1.0.13",
       "publishedAt": "2026-12-26",
-      "description": "蓝牙语音输入支持 Opus 压缩，减少录音传输等待。",
+      "description": "新增可选的 Windows 原生 USB 麦克风，支持在小键盘或 VicoDeck 上切换。",
       "notes": [
-        "配合 VicoDeck 0.2.26 自动启用 Opus，音频码率降至 16 kbps",
-        "USB 和旧版客户端继续使用 PCM",
-        "录音分片按实际传输数据进行顺序与 CRC32 校验"
+        "按 KEY4 + KEY8 进入 USB MIC，或通过 VicoDeck 0.2.27 的语音识别页开启，默认关闭",
+        "开启后，Windows 应用可直接录音；切换时请留意重启提示",
+        "原生录音期间可继续使用按键、OLED 和 RGB；保留 USB HID 与蓝牙 Opus 语音通道"
       ],
       "target": {
         "chip": "ESP32-S3",
@@ -26,31 +26,31 @@
       "images": [
         {
           "role": "bootloader",
-          "file": "1.0.12/bootloader.bin",
+          "file": "1.0.13/bootloader.bin",
           "address": 0,
           "size": 15104,
           "sha256": "e01a2300de23c8d601e9f2a37684b5dbc83ae37132d5a8833e23520afd895f92"
         },
         {
           "role": "partitions",
-          "file": "1.0.12/partitions.bin",
+          "file": "1.0.13/partitions.bin",
           "address": 32768,
           "size": 3072,
           "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
         },
         {
           "role": "boot_app0",
-          "file": "1.0.12/boot_app0.bin",
+          "file": "1.0.13/boot_app0.bin",
           "address": 57344,
           "size": 8192,
           "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
         },
         {
           "role": "application",
-          "file": "1.0.12/firmware.bin",
+          "file": "1.0.13/firmware.bin",
           "address": 65536,
-          "size": 847552,
-          "sha256": "411519ed10189f44d68690775be22283f9a113092fa23648cc1731e9919451f4"
+          "size": 852848,
+          "sha256": "b2d0130c70d4880f907bb38b2d4491243e0da50b5c3753fd4dff6dfb923f6ad8"
         }
       ]
     },

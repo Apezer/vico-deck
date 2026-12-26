@@ -183,6 +183,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .device-picker-list>button>small { color:#555e69;font-size:7px; }
 .device-picker-empty { min-height:96px;border:1px dashed #2b323b;border-radius:8px;color:#69727d;font-size:9px;display:grid;place-items:center;text-align:center;padding:20px; }
 .device-picker-foot { padding:13px 18px;border-top:1px solid #242a32;display:flex;justify-content:flex-end; }
+.mic-confirm { width:min(540px,calc(100vw - 48px));padding:0;border:0;background:transparent;color:inherit;overflow:visible;text-align:left; }
+.mic-confirm::backdrop { background:rgba(3,5,8,.76);backdrop-filter:blur(7px); }
+.mic-confirm .device-picker-help { color:#aeb7c2;font-size:11px; }
+.mic-confirm .device-picker-port-tip { margin:16px 18px; }
+.mic-confirm .device-picker-port-tip b { font-size:12px; }
+.mic-confirm .device-picker-port-tip span { color:#cfb591;font-size:10px;line-height:1.8; }
+.mic-confirm .device-picker-foot { gap:10px; }
+.mic-confirm .secondary { padding:0 16px;font-size:11px; }
 .hooks-confirm-dialog { width:min(500px,100%);background:#12161b;border:1px solid #2a313a;border-radius:16px;padding:24px;box-shadow:0 28px 80px rgba(0,0,0,.48);display:grid;grid-template-columns:42px 1fr;gap:16px;animation:picker-in .18s ease-out; }
 .hooks-confirm-icon { width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:rgba(255,180,62,.1);border:1px solid rgba(255,180,62,.24);color:#ffb43e; }
 .hooks-confirm-icon svg { width:21px;height:21px; }
@@ -422,7 +430,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .speech-instruction svg { color:var(--accent); }
 .speech-instruction b,.speech-instruction span { display:block; }
 .speech-instruction b { font-size:11px;color:#e8edf2;margin-bottom:4px; }
-.speech-instruction span { font-size:8px;color:#727c87; }
+.speech-instruction>div { flex:1; }
+.speech-instruction>div span { font-size:9px;color:#929eab;line-height:1.6; }
+.speech-instruction>.toggle { flex:none; }
 .speech-recognize,.speech-import,.speech-cancel { min-height:36px;margin-top:12px;padding:0 16px;display:flex;align-items:center;gap:7px;justify-content:center; }
 .speech-import { margin-top:8px; }
 .speech-cancel { border:1px solid #633b3f;border-radius:6px;background:rgba(255,82,82,.065);color:#e98a8a;cursor:pointer;transition:border-color .16s ease,background .16s ease,color .16s ease; }
