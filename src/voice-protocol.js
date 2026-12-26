@@ -61,7 +61,8 @@ const errorMessages = {
   1: "键盘麦克风初始化失败，请检查 INMP441 接线",
   2: "音频发送速度不足，键盘缓冲区已满，请缩短录音或改用 USB",
   3: "没有可用的 Vico 软件连接，请先连接 USB 或蓝牙 GATT",
-  4: "键盘 PSRAM 初始化或语音缓冲区分配失败"
+  4: "键盘 PSRAM 初始化或语音缓冲区分配失败",
+  5: "键盘 Opus 编码失败，请重新录音或改用 USB"
 };
 
 /**
@@ -85,7 +86,35 @@ export class VoiceTransferReceiver {
     this.lastProgressPercent = -1;
     this.lastProgressAt = 0;
     this.stopped = false;
-    this.pcm = null;
+    this.payload = null;
+    this.opus = false;
+    this.samples = 0;
+    this.skip = 0;
+  }
+
+  transferStats() {
+    const elapsed = Math.max(1, Date.now() - this.startedAt);
+    return {
+      codec:this.opus ? "opus" : "pcm16",
+      bytesPerSecond:Math.round(this.receivedBytes * 1000 / elapsed),
+      remaining:this.stopped ? this.expectedBytes - this.receivedBytes : null
+    };
+  }
+
+  async decodeOpus(payload, complete) {
+    // 模块加载期间断连或开始了新会话时，不再向识别服务发送旧结果。
+    const token = this.payload;
+    const { skip, samples } = this;
+    try {
+      const { decodeVoiceOpus } = await import("./voice-opus.js");
+      const pcm = await decodeVoiceOpus(payload, skip, samples);
+      complete.wavBytes = encodePcm16Wav(pcm, 16000);
+    } catch {
+      complete = { type:"error", message:"Opus 录音解码失败，请重新录音或改用 USB" };
+    }
+    if (this.payload !== token) return;
+    this.reset();
+    this.onEvent(complete);
   }
 
   accept(value) {
@@ -106,15 +135,20 @@ export class VoiceTransferReceiver {
       this.sampleRate = uint16(bytes, 5);
       const maxSeconds = bytes[7];
       const codec = bytes[8];
-      this.maximumBytes = this.sampleRate * 2 * maxSeconds;
-      if (!this.sampleRate || !maxSeconds || codec !== 0 || this.maximumBytes > 2 * 1024 * 1024) {
+      this.startedAt = Date.now();
+      this.opus = codec === 1;
+      this.skip = this.opus ? uint16(bytes, 10) : 0;
+      this.maxSamples = this.sampleRate * maxSeconds;
+      this.maximumBytes = this.opus ? Math.ceil((this.maxSamples + this.skip) / 320) * 40 : this.maxSamples * 2;
+      if (!this.sampleRate || !maxSeconds || codec > 1 || this.maxSamples * 2 > 2 * 1024 * 1024 ||
+          (this.opus && (bytes.length < 12 || this.sampleRate !== 16000 || this.skip >= 320))) {
         this.onEvent({ type:"error", message:"键盘返回了无效的语音流参数" });
         this.reset();
         return true;
       }
-      this.pcm = new Uint8Array(this.maximumBytes);
+      this.payload = new Uint8Array(this.maximumBytes);
       const triggerKey = bytes[9];
-      this.onEvent({ type:"recording", sessionId, sampleRate:this.sampleRate, maxSeconds, codec:"pcm16",
+      this.onEvent({ type:"recording", sessionId, sampleRate:this.sampleRate, maxSeconds, codec:this.opus ? "opus" : "pcm16",
         ...(triggerKey >= 1 && triggerKey <= 9 ? { triggerKey } : {}) });
       return true;
     }
@@ -122,7 +156,10 @@ export class VoiceTransferReceiver {
       const total = uint32(bytes, 5);
       const crc = uint32(bytes, 9);
       const sampleRate = uint16(bytes, 13);
-      if (!this.pcm || sessionId !== this.sessionId || sampleRate !== this.sampleRate ||
+      this.samples = this.opus ? uint32(bytes, 15) : total / 2;
+      const opusBytes = this.samples ? Math.ceil((this.samples + this.skip) / 320) * 40 : 0;
+      if (!this.payload || sessionId !== this.sessionId || sampleRate !== this.sampleRate ||
+          (this.opus && (bytes.length < 19 || this.samples > this.maxSamples || total !== opusBytes)) ||
           total > this.maximumBytes || total % 2 !== 0 || this.receivedBytes > total) {
         this.onEvent({ type:"error", message:"键盘返回了无效的录音元数据" });
         this.reset();
@@ -138,6 +175,7 @@ export class VoiceTransferReceiver {
         total,
         progress:total ? this.receivedBytes / total : 1,
         justStopped:true,
+        ...this.transferStats(),
         recording:false
       });
       return true;
@@ -146,13 +184,13 @@ export class VoiceTransferReceiver {
       const offset = uint32(bytes, 5);
       const chunk = bytes.subarray(9);
       const limit = this.stopped ? this.expectedBytes : this.maximumBytes;
-      if (!this.pcm || sessionId !== this.sessionId || offset !== this.receivedBytes ||
+      if (!this.payload || sessionId !== this.sessionId || offset !== this.receivedBytes ||
           offset + chunk.length > limit) {
         this.onEvent({ type:"error", message:"语音分片丢失或顺序错误，请重新录音" });
         this.reset();
         return true;
       }
-      this.pcm.set(chunk, offset);
+      this.payload.set(chunk, offset);
       this.receivedBytes += chunk.length;
       const progress = this.stopped
         ? (this.expectedBytes ? this.receivedBytes / this.expectedBytes : 1)
@@ -169,6 +207,7 @@ export class VoiceTransferReceiver {
           received:this.receivedBytes,
           total:this.stopped ? this.expectedBytes : this.maximumBytes,
           progress,
+          ...this.transferStats(),
           recording:!this.stopped
         });
       }
@@ -177,22 +216,26 @@ export class VoiceTransferReceiver {
     if (type === VOICE_PACKET.TRANSFER_END && bytes.length >= 13) {
       const total = uint32(bytes, 5);
       const crc = uint32(bytes, 9);
-      const pcm = this.pcm?.slice(0, total);
-      if (!pcm || !this.stopped || sessionId !== this.sessionId || total !== this.expectedBytes ||
-          this.receivedBytes !== total || crc !== this.expectedCrc || voiceCrc32(pcm) !== crc) {
+      const payload = this.payload?.slice(0, total);
+      if (!payload || !this.stopped || sessionId !== this.sessionId || total !== this.expectedBytes ||
+          this.receivedBytes !== total || crc !== this.expectedCrc || voiceCrc32(payload) !== crc) {
         this.onEvent({ type:"error", message:"录音校验失败，请重新录音" });
         this.reset();
         return true;
       }
-      const wavBytes = encodePcm16Wav(pcm, this.sampleRate);
       const complete = {
         type:"complete",
         source:"keyboard",
         sessionId,
         sampleRate:this.sampleRate,
-        duration:total / (this.sampleRate * 2),
-        wavBytes
+        duration:this.samples / this.sampleRate,
+        codec:this.opus ? "opus" : "pcm16"
       };
+      if (this.opus) {
+        void this.decodeOpus(payload, complete);
+        return true;
+      }
+      complete.wavBytes = encodePcm16Wav(payload, this.sampleRate);
       this.reset();
       this.onEvent(complete);
       return true;

@@ -37,3 +37,37 @@ memoryFailure.accept(buildVoicePacket(VOICE_PACKET.ERROR, 4, [4]));
 assert.match(memoryErrors.at(-1).message, /PSRAM/);
 
 console.log("Voice protocol passed: recording, chunks, CRC32 and WAV encoding");
+
+// 用与固件相同的定点 libopus 1.5.2 参数编码 320 个零样本，按最小 MTU 拆包。
+const frame = [0x4b, 0x41, 0x1e, 0x0b, 0xe4, 0x55, 0xbf, 0x14, 0x98, 0x7c, ...Array(30).fill(0)];
+const wire = [...frame, ...frame];
+function receiveOpus(checksum = voiceCrc32(wire), samples = 480) {
+  const send = (type, body) => receiver.accept(buildVoicePacket(type, 8, body));
+  send(1, [0x80, 0x3e, 15, 1, 9, 104, 0]);
+  assert.equal(events.at(-1).codec, "opus");
+  const meta = [...uint32(wire.length), ...uint32(checksum)];
+  for (let i = 0; i < wire.length; i += 11) {
+    if (i === 44) {
+      send(2, [...meta, 0x80, 0x3e, ...uint32(samples)]);
+      if (events.at(-1).type === "error") return;
+      assert.equal(events.at(-1).remaining, 36);
+    }
+    send(3, [...uint32(i), ...wire.slice(i, i + 11)]);
+  }
+  send(4, meta);
+}
+receiveOpus(0);
+assert.match(events.at(-1).message, /校验/);
+receiveOpus(undefined, 700);
+assert.match(events.at(-1).message, /元数据/);
+receiveOpus();
+receiver.reset();
+receiveOpus();
+for (let n = 0; n < 200 && events.at(-1).type === "transfer"; n++) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+}
+const decoded = events.filter(event => event.type === "complete" && event.sessionId === 8);
+assert.equal(decoded.length, 1, events.at(-1).message);
+assert.equal(decoded[0].duration, 0.03);
+assert.equal(decoded[0].wavBytes.length, 44 + 480 * 2);
+console.log("Opus: split frames, CRC, cancellation, delay and padding passed");

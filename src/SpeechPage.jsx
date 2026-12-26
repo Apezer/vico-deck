@@ -158,9 +158,11 @@ export default function SpeechPage({ deviceEvent, usbStatus, bleStatus, onOpenCo
     }
     if (deviceEvent.type === "transfer") {
       setProgress(deviceEvent.progress || 0);
+      const codec = deviceEvent.codec === "opus" ? "Opus" : "PCM";
+      const rate = (deviceEvent.bytesPerSecond / 1024).toFixed(1);
       setStatus(deviceEvent.recording
-        ? `正在录音并实时接收 · ${(deviceEvent.received / 1024).toFixed(1)} KB`
-        : `正在接收剩余录音 ${Math.round((deviceEvent.progress || 0) * 100)}%`);
+        ? `正在录音 · ${codec} · 平均 ${rate} KiB/s · 已收 ${(deviceEvent.received / 1024).toFixed(1)} KiB`
+        : `${codec} · 接收 ${Math.round(deviceEvent.progress * 100)}% · 剩余 ${deviceEvent.remaining} 字节`);
       return;
     }
     if (deviceEvent.type === "error") {

@@ -232,6 +232,7 @@ export function buildPersistentRuntimeBitmapPackets(bitmap) {
 export function buildVoiceSessionPacket(enabled) {
   const result = packet(PACKET_VOICE_SESSION);
   result[3] = enabled ? 1 : 0;
+  result[4] = enabled ? 1 : 0; // 蓝牙支持定长 Opus 帧，旧固件忽略此字段。
   result[RUNTIME_PACKET_BYTES - 1] = checksum(result);
   return result;
 }

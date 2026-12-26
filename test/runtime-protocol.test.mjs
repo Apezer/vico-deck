@@ -87,6 +87,8 @@ assert.equal(persistentBitmapPackets.at(-1)[2], 8);
 const voiceSessionPacket = buildVoiceSessionPacket(true);
 assert.equal(voiceSessionPacket[2], 9);
 assert.equal(voiceSessionPacket[3], 1);
+assert.equal(voiceSessionPacket[4], 1);
+assert.equal(buildVoiceSessionPacket(false)[4], 0);
 assert.ok(validateRuntimePacket(voiceSessionPacket));
 
 console.log("Runtime protocol passed: OLED, RGB, metrics, clock and checksum");
