@@ -11,7 +11,7 @@ module.exports = async function applyWindowsExecutableResources(context) {
   const { rcedit } = await import("rcedit");
   const appInfo = context.packager.appInfo;
   const executablePath = path.join(context.appOutDir, `${appInfo.productFilename}.exe`);
-  const iconPath = path.join(context.packager.projectDir, "asserts", "vico-keyboard.ico");
+  const iconPath = path.join(context.packager.projectDir, "asserts", "vico-keyboard-rounded.ico");
 
   await rcedit(executablePath, {
     icon: iconPath,

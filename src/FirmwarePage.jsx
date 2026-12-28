@@ -89,7 +89,7 @@ const PHASE_COPY = {
   error:["升级未完成", "设备没有被继续写入，请按提示重试"]
 };
 
-export default function FirmwarePage({ onPrepareFlash }) {
+export default function FirmwarePage({ onPrepareFlash, onFlashBusy }) {
   const [sourceMode, setSourceMode] = useState("server");
   const [writeMode, setWriteMode] = useState("quick");
   const [catalog, setCatalog] = useState(null);
@@ -200,6 +200,7 @@ export default function FirmwarePage({ onPrepareFlash }) {
     }
 
     let transport = null;
+    onFlashBusy?.(true);
     setPhase("preparing");
     setProgress(1);
     setChipName("");
@@ -286,6 +287,7 @@ export default function FirmwarePage({ onPrepareFlash }) {
       if (transport) {
         try { await transport.disconnect(); } catch { /* 复位后端口消失属于正常情况。 */ }
       }
+      onFlashBusy?.(false);
     }
   };
 

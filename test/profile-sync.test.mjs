@@ -16,6 +16,25 @@ assert.deepEqual(compareProfile(edited, {state:"disconnected"}, saved).changed, 
 assert.equal(compareProfile(edited, online).state, "dirty");
 const remoteOnly = { remoteOnly:saved.crc };
 const offline = { state:"disconnected" };
+// 多个按键及旋钮只需要取消一次。刷新后读取持久化快照，也不覆盖名称或屏幕配置。
+const restored = compareProfile(edited, online, JSON.parse(JSON.stringify(saved))).restoreMappings;
+assert.deepEqual(restored, base.mappings);
+const reset = { ...edited, name:"工作", oled:{ title:"自定义" }, mappings:restored };
+assert.equal(compareProfile(reset, online, saved).state, "synced");
+assert.equal(compareProfile(reset, online, saved).restoreMappings, undefined);
+const firstEdit = { beforeEdit:saved };
+for (const status of [offline, { state:"connected" }, { state:"connected", profileCrcs:[0] }]) {
+  const pending = compareProfile(edited, status, firstEdit);
+  assert.equal(pending.pending, true);
+  assert.deepEqual(pending.changed, [1, 9]);
+  assert.deepEqual(pending.restoreMappings, base.mappings);
+  assert.equal(compareProfile(reset, status, firstEdit).restoreMappings, undefined);
+}
+assert.equal(compareProfile(reset, offline, firstEdit).pending, false);
+assert.equal(compareProfile(edited, offline, snapshot(edited)).restoreMappings, undefined);
+assert.equal(compareProfile(edited, online, { keys:saved.keys, crc:saved.crc }).restoreMappings, undefined);
+assert.equal(compareProfile(edited, online, { ...saved, mappings:other.mappings }).restoreMappings, undefined);
+assert.equal(compareProfile(edited, online, snapshot(other)).restoreMappings, undefined);
 assert.equal(compareProfile(edited, offline, remoteOnly).pending, true);
 assert.deepEqual(compareProfile(edited, offline, remoteOnly).changed, []);
 assert.equal(compareProfile(base, offline, remoteOnly).pending, false);

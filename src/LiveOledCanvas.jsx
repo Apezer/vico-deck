@@ -2,39 +2,36 @@ import { useEffect, useMemo, useRef } from "react";
 import {
   OLED_HEIGHT,
   OLED_WIDTH,
-  renderOledTemplate,
   ssd1306PageBufferToBitmap
 } from "./oled-bitmap.js";
 import { OLED_PIXEL_SCALE, drawPixelFrame } from "./oled-canvas-renderer.js";
 
-/**
- * 像素级精确的设备镜像。实时帧按照物理 SSD1306 字节布局解码；
- * 后备画面会明确标记为模拟画面。
- */
-export default function LiveOledCanvas({ frame, connected }) {
+export function OledFrameCanvas({ bitmap, label }) {
   const canvasRef = useRef(null);
-  const bitmap = useMemo(
-    () => frame?.bytes
-      ? ssd1306PageBufferToBitmap(frame.bytes)
-      : renderOledTemplate({ mode: "minimal" }),
-    [frame]
-  );
-
   useEffect(() => {
     drawPixelFrame(canvasRef.current, bitmap, 100);
   }, [bitmap]);
 
-  const live = connected && Boolean(frame?.bytes);
+  return <canvas
+    ref={canvasRef}
+    width={OLED_WIDTH * OLED_PIXEL_SCALE}
+    height={OLED_HEIGHT * OLED_PIXEL_SCALE}
+    aria-label={label}
+  />;
+}
+
+/** 仅 USB 提供 SSD1306 实时帧；其余情况与顶部示意图共用品牌预览。 */
+export default function LiveOledCanvas({ frame, brandBitmap }) {
+  const live = Boolean(frame?.bytes);
+  const bitmap = useMemo(
+    () => frame?.bytes ? ssd1306PageBufferToBitmap(frame.bytes) : brandBitmap,
+    [frame, brandBitmap]
+  );
   return <div className={`live-oled ${live ? "is-live" : "is-simulated"}`}>
     <div className="live-oled-meta">
-      <span>{live ? "LIVE · DEVICE FRAME" : "SIMULATED · WAITING FOR DEVICE"}</span>
+      <span>{live ? "LIVE · DEVICE FRAME" : "PREVIEW · VICO"}</span>
       {live && <small>FRAME {frame.sequence}</small>}
     </div>
-    <canvas
-      ref={canvasRef}
-      width={OLED_WIDTH * OLED_PIXEL_SCALE}
-      height={OLED_HEIGHT * OLED_PIXEL_SCALE}
-      aria-label={live ? "键盘 OLED 实时画面" : "键盘 OLED 离线模拟画面"}
-    />
+    <OledFrameCanvas bitmap={bitmap} label={live ? "键盘 OLED 实时画面" : "键盘 OLED 品牌预览"}/>
   </div>;
 }

@@ -1,4 +1,13 @@
 const UPDATE_URL = "https://update.zheng2005.xyz/";
+const FIRST_CHECK_DELAY = 10_000;
+const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+
+// 更新清单可能只有安装包信息。仅向界面提供纯文本，不加载远端 HTML。
+function releaseNotes(info) {
+  const notes = info?.releaseNotes;
+  const text = Array.isArray(notes) ? notes.map(item => item?.note).filter(Boolean).join("\n") : notes;
+  return typeof text === "string" ? text.trim().slice(0, 5000) : "";
+}
 
 /**
  * 将 electron-updater 的事件封装成可序列化状态，供渲染进程安全展示。
@@ -10,10 +19,14 @@ class UpdateService {
     this.autoUpdater = autoUpdater;
     this.getWindow = getWindow;
     this.started = false;
+    this.timer = null;
+    this.silentState = null;
     this.state = {
       status:"idle",
       currentVersion:app.getVersion(),
       version:null,
+      hasUpdate:false,
+      releaseNotes:"",
       percent:0,
       message:"点击按钮检查新版本"
     };
@@ -26,12 +39,11 @@ class UpdateService {
     this.autoUpdater.autoInstallOnAppQuit = true;
     this.autoUpdater.setFeedURL({ provider:"generic", url:UPDATE_URL });
 
-    this.autoUpdater.on("checking-for-update", () => {
-      this.setState("checking", { percent:0, message:"正在检查更新…" });
-    });
     this.autoUpdater.on("update-available", (info) => {
       this.setState("available", {
         version:String(info?.version || ""),
+        hasUpdate:true,
+        releaseNotes:releaseNotes(info),
         percent:0,
         message:`发现新版本 ${info?.version || ""}`.trim()
       });
@@ -39,6 +51,8 @@ class UpdateService {
     this.autoUpdater.on("update-not-available", (info) => {
       this.setState("up-to-date", {
         version:String(info?.version || this.app.getVersion()),
+        hasUpdate:false,
+        releaseNotes:"",
         percent:0,
         message:"当前已经是最新版本"
       });
@@ -55,39 +69,61 @@ class UpdateService {
     });
     this.autoUpdater.on("update-downloaded", (info) => {
       this.setState("downloaded", {
+        hasUpdate:true,
         version:String(info?.version || this.state.version || ""),
         percent:100,
         message:"更新已下载，重启软件即可安装"
       });
     });
     this.autoUpdater.on("error", (error) => {
+      if (this.silentState) return;
       this.setState("error", {
         percent:0,
         message:this.errorMessage(error)
       });
     });
+    if (this.app.isPackaged) this.scheduleCheck(FIRST_CHECK_DELAY);
+  }
+
+  // 主进程定时检查，即使主窗口隐藏到托盘也能收到更新。绝不主动打开窗口。
+  scheduleCheck(delay) {
+    this.timer = setTimeout(() => {
+      this.scheduleCheck(CHECK_INTERVAL);
+      void this.check({ silent:true });
+    }, delay);
+    this.timer.unref();
+  }
+
+  stop() {
+    clearTimeout(this.timer);
+    this.timer = null;
   }
 
   snapshot() {
     return { ...this.state };
   }
 
-  async check() {
+  async check({ silent = false } = {}) {
     if (!this.app.isPackaged) {
       return this.setState("development", {
         message:"开发模式不执行自动更新，请在安装版中测试"
       });
     }
-    if (this.state.status === "checking" || this.state.status === "downloading") {
+    if (["checking", "downloading", "downloaded"].includes(this.state.status)) {
       return this.snapshot();
     }
+    // 静默检查失败时保留上次可用的版本和徽标，不把网络错误推给用户。
+    this.silentState = silent ? this.snapshot() : null;
     try {
       this.setState("checking", { percent:0, message:"正在检查更新…" });
       await this.autoUpdater.checkForUpdates();
       return this.snapshot();
     } catch (error) {
+      if (this.silentState) return this.setState(this.silentState.status, this.silentState);
       this.setState("error", { percent:0, message:this.errorMessage(error) });
       return this.snapshot();
+    } finally {
+      this.silentState = null;
     }
   }
 
@@ -122,7 +158,7 @@ class UpdateService {
       currentVersion:this.app.getVersion()
     };
     const window = this.getWindow?.();
-    if (window && !window.isDestroyed()) {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed?.()) {
       window.webContents.send("updater:state-changed", this.snapshot());
     }
     return this.snapshot();

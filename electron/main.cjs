@@ -22,8 +22,9 @@ const { OnlinePresenceService } = require("./online-presence-service.cjs");
 const { FirmwareService } = require("./firmware-service.cjs");
 const { parseUsbId, isVicoFirmwarePort, isVicoHidCandidate } = require("./usb-device.cjs");
 
-// 为 Windows 任务栏和通知中心设置稳定的应用标识，避免沿用 Electron 默认分组。
-if (process.platform === "win32") app.setAppUserModelId("com.vico.keyboard");
+// 发布版标识必须和安装快捷方式一致；开发版独立分组，避免复用已安装版本的图标。
+const windowsAppId = app.isPackaged ? "com.vico.keyboard" : "com.vico.keyboard.dev";
+if (process.platform === "win32") app.setAppUserModelId(windowsAppId);
 
 let mainWindow;
 let tray;
@@ -139,8 +140,11 @@ function readConfig() {
       launchMinimized: saved.launchMinimized ?? migrated.launchMinimized,
       theme: saved.theme ?? migrated.theme
     };
-  } catch {
-    return structuredClone(defaults);
+  } catch (error) {
+    const config = structuredClone(defaults);
+    // 只有设置文件从未创建时才自动开始。升级用户和读取异常均不强制引导。
+    if (error.code === "ENOENT") config.onboarding = { version:1, state:"active", step:"welcome" };
+    return config;
   }
 }
 
@@ -313,13 +317,16 @@ async function runBleBridgeCommand(request) {
 
 function createWindow({ forceShow = false } = {}) {
   const config = readConfig();
-  const iconPath = path.join(__dirname, "..", "asserts", "vico-keyboard.ico");
+  // 任务栏需要可由 Windows 直接读取的文件，不能指向 app.asar 内的资源。
+  const iconRoot = app.isPackaged ? process.resourcesPath : app.getAppPath();
+  const iconPath = path.join(iconRoot, "asserts", "vico-keyboard-rounded.ico");
+  const shouldShow = forceShow || !(config.launchMinimized && process.argv.includes("--hidden"));
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 1060,
     minHeight: 680,
-    show: forceShow || !(config.launchMinimized && process.argv.includes("--hidden")),
+    show: false,
     backgroundColor: "#090b0f",
     icon: iconPath,
     titleBarStyle: "hidden",
@@ -331,6 +338,20 @@ function createWindow({ forceShow = false } = {}) {
       backgroundThrottling: false
     }
   });
+
+  // 在首次显示前指定独立的圆角图标路径，避免任务栏复用旧图标或 EXE 的缓存。
+  if (process.platform === "win32") {
+    mainWindow.setAppDetails({
+      appId: windowsAppId,
+      appIconPath: iconPath,
+      appIconIndex: 0,
+      relaunchDisplayName: app.isPackaged ? "VicoDeck" : "VicoDeck (开发版)",
+      relaunchCommand: app.isPackaged
+        ? `"${process.execPath}"`
+        : `"${process.execPath}" "${app.getAppPath()}"`
+    });
+  }
+  if (shouldShow) mainWindow.show();
 
   // Web Bluetooth 的设备选择事件属于发起请求的 WebContents，而不是 Session。
   // 扫描期间 Electron 会多次触发该事件，requestDeviceSelection() 会复用同一请求
@@ -646,6 +667,7 @@ app.on("before-quit", () => {
   systemMonitor?.close();
   speechService?.cancel();
   onlinePresenceService?.stop();
+  updateService?.stop();
   destroyBleBridgeWindow();
 });
 

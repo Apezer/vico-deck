@@ -1,6 +1,6 @@
 {
   "name": "vico-keyboard",
-  "version": "0.2.27",
+  "version": "0.2.28",
   "description": "VicoDeck desktop companion for Vico Keyboard",
   "main": "electron/main.cjs",
   "author": "Vico",
@@ -27,6 +27,7 @@
     "test:firmware": "node test/firmware-service.test.cjs",
     "test:usb": "node test/usb-device.test.cjs",
     "test:ui-wiring": "node test/oled-page-wiring.test.cjs",
+    "test:onboarding": "node test/onboarding.test.mjs",
     "test:input": "node test/input-feedback.test.mjs",
     "preview": "vite preview",
     "start": "electron .",
@@ -68,13 +69,18 @@
       "shared/**/*",
       "firmware/**/*",
       "asserts/**/*",
+      "!asserts/vico-keyboard-rounded.ico",
       "package.json"
     ],
+    "extraResources": ["asserts/vico-keyboard-rounded.ico"],
     "win": {
       "target": "nsis",
       "artifactName": "VicoDeck-Setup-${version}.${ext}",
-      "icon": "asserts/vico-keyboard.ico",
+      "icon": "asserts/vico-keyboard-rounded.ico",
       "signAndEditExecutable": false
+    },
+    "releaseInfo": {
+      "releaseNotesFile": "releases/0.2.28/notes.md"
     },
     "publish": [
       {
@@ -83,8 +89,8 @@
       }
     ],
     "nsis": {
-      "installerIcon": "asserts/vico-keyboard.ico",
-      "uninstallerIcon": "asserts/vico-keyboard.ico",
+      "installerIcon": "asserts/vico-keyboard-rounded.ico",
+      "uninstallerIcon": "asserts/vico-keyboard-rounded.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,

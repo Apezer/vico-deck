@@ -30,7 +30,8 @@ export function useProfileSync(profiles, status, transport) {
     states.forEach(({ state, local }, slot) => {
       const remote = profileCrcs?.[slot];
       const confirmed = state === "synced" ? local :
-        state === "dirty" && saved[slot]?.crc !== remote ? { remoteOnly:remote } : null;
+        state === "dirty" && saved[slot]?.crc !== remote
+          ? { remoteOnly:remote, beforeEdit:saved[slot]?.beforeEdit } : null;
       if (confirmed && JSON.stringify(saved[slot]) !== JSON.stringify(confirmed)) {
         next[slot] = confirmed;
         changed = true;
@@ -48,6 +49,19 @@ export function useProfileSync(profiles, status, transport) {
     return () => clearTimeout(timer);
   }, [feedback]);
 
+  // 即使从未连接过键盘，也能取消本次预设的全部本地编辑。
+  function rememberMappings(profile) {
+    const slot = profile.slot;
+    const beforeEdit = states[slot]?.local;
+    if (!beforeEdit) return;
+    setSaved(previous => {
+      if (previous[slot]?.beforeEdit) return previous;
+      const next = previous.slice();
+      next[slot] = { ...previous[slot], beforeEdit };
+      return next;
+    });
+  }
+
   function finish(sent, success) {
     // 使用发起同步时的内容，避免将发送过程中产生的新修改误标为已同步。
     if (success) setSaved(previous => {
@@ -57,5 +71,5 @@ export function useProfileSync(profiles, status, transport) {
     });
     setFeedback({ success, sent, transport });
   }
-  return { states, feedback, finish };
+  return { states, feedback, finish, rememberMappings };
 }

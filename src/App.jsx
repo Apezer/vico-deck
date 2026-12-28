@@ -3,23 +3,28 @@ import {
   AlertTriangle, BatteryMedium, Check, Bluetooth, Calculator, ChevronDown, CircleHelp, Clipboard, Command, Download,
   Eraser, FolderOpen, Gauge, Globe2, Keyboard, Layers3, Mail, Mic, Monitor, Moon, Palette, Pencil,
   Play, Plus, Power, RefreshCw, Rocket, Save, Settings, SlidersHorizontal,
-  Sparkles, Sun, Trash2, Upload, Usb, Volume2, WifiOff, X
+  Sparkles, Sun, Trash2, Undo2, Upload, Usb, Volume2, WifiOff, X
 } from "lucide-react";
 import { isVicoUsbDevice, VicoBleDevice, VicoDevice } from "./device";
 import ClaudePage from "./ClaudePage";
 import SpeechPage from "./SpeechPage";
 import FirmwarePage from "./FirmwarePage";
+import SoftwareUpdateDialog, { UpdateAction, UpdateStatus, useSoftwareUpdate } from "./SoftwareUpdate";
 import DeviceConnectionCenter, { ConnectionNotice } from "./DeviceConnectionCenter";
 import { AUTO_CONNECT_INTERVALS, AutoConnectionManager } from "./auto-connection";
 import GlobalSpeechController from "./GlobalSpeechController";
 import { useRecorder } from "./useRecorder";
-import LiveOledCanvas from "./LiveOledCanvas";
+import Onboarding from "./onboarding/Onboarding";
+import { useOnboarding } from "./onboarding/useOnboarding";
+import LiveOledCanvas, { OledFrameCanvas } from "./LiveOledCanvas";
 import OledPixelCanvas from "./OledPixelCanvas";
 import { OLED_CONTENT_OPTIONS, renderRuntimePreview } from "./oled-runtime-preview";
+import { drawGfxText } from "./gfx-font";
 import {
   bitmapFromBase64,
   bitmapToBase64,
   createBlankBitmap,
+  getBitmapPixel,
   importImageBitmap,
   invertBitmap,
   ssd1306PageBufferToBitmap
@@ -38,7 +43,7 @@ import bongoCatGifUrl from "./assets/gif-examples/bongo-cat.gif?url";
 import horseGifUrl from "./assets/gif-examples/horse.gif?url";
 import musicCatGifUrl from "./assets/gif-examples/music-cat.gif?url";
 
-const HELP_URL = "http://vico.zheng2005.xyz/manual.html";
+const HELP_URL = "https://www.vicovico.xyz/manual.html";
 
 const fallbackConfig = {
   schemaVersion: 5,
@@ -169,8 +174,36 @@ function Toggle({ value, onChange, disabled }) {
   return <button disabled={disabled} className={`toggle ${value ? "on" : ""}`} onClick={() => onChange(!value)}><span /></button>;
 }
 
+// 复用 OLED 品牌页的 5×7 字形，四个字母加三列间距共 23 列。
+function buildWordmark() {
+  const bitmap = createBlankBitmap();
+  drawGfxText(bitmap, "VICO", 0, 0);
+  let path = "";
+  for (let y = 0; y < 7; y++) {
+    for (let x = 0; x < 23; x++) {
+      if (getBitmapPixel(bitmap, x, y)) path += `M${x} ${y}h1v1h-1z`;
+    }
+  }
+  return path;
+}
+
+const vicoWordmark = buildWordmark();
+
+function BrandIcon() {
+  return <img className="brand-mark" src={`${import.meta.env.BASE_URL}vico-keyboard.png`} alt=""/>;
+}
+
 function Brand() {
-  return <div className="brand"><div className="brand-mark"><span>V</span></div><div><b>VICO</b><small>DECK</small></div></div>;
+  return <div className="brand">
+    <img className="brand-mark" src={`${import.meta.env.BASE_URL}vico-keycap-v5.png`} alt=""/>
+    <div>
+      <svg className="brand-wordmark" viewBox="0 0 23 7" width="69" height="21"
+        fill="currentColor" shapeRendering="crispEdges" role="img" aria-label="VICO">
+        <path d={vicoWordmark}/>
+      </svg>
+      <small>DECK</small>
+    </div>
+  </div>;
 }
 
 /** Claude Code 官方像素机器人标志；使用 SVG 保证侧边栏小尺寸下仍然清晰。 */
@@ -199,7 +232,7 @@ function ClaudeCodeIcon({ size = 18 }) {
   </svg>;
 }
 
-function Sidebar({ page, setPage }) {
+function Sidebar({ page, setPage, hasUpdate, onOpenUpdate }) {
   const items = [
     ["keys", Keyboard, "按键配置"], ["oled", Monitor, "OLED 显示"], ["rgb", Palette, "RGB 灯光"], ["profiles", Layers3, "配置文件"], ["firmware", Download, "固件升级"], ["claude", ClaudeCodeIcon, "Claude Code"], ["speech", Mic, "语音识别"], ["settings", Settings, "设置"]
   ];
@@ -211,13 +244,24 @@ function Sidebar({ page, setPage }) {
     window.open(HELP_URL, "_blank", "noopener,noreferrer");
   };
 
+  const navButton = ([id, Icon, label]) => (
+    <button key={id} data-guide={`nav-${id}`} className={page === id ? "active" : ""} onClick={() => setPage(id)}>
+      <Icon size={18}/><span>{label}</span>
+    </button>
+  );
   return <aside className="sidebar">
     <Brand />
     <nav>
       <p>设备</p>
-      {items.slice(0, 5).map(([id, Icon, label]) => <button key={id} className={page === id ? "active" : ""} onClick={() => setPage(id)}><Icon size={18}/><span>{label}</span></button>)}
+      {items.slice(0, 5).map(navButton)}
       <p>应用</p>
-      {items.slice(5).map(([id, Icon, label]) => <button key={id} className={page === id ? "active" : ""} onClick={() => setPage(id)}><Icon size={18}/><span>{label}</span></button>)}
+      {items.slice(5).map(item => item[0] === "settings" ? (
+        <div className="settings-nav" key={item[0]}>
+          {navButton(item)}
+          {hasUpdate && <button type="button" className="update-badge" onClick={onOpenUpdate}
+            aria-label="查看 VicoDeck 新版本" title="查看软件更新">NEW</button>}
+        </div>
+      ) : navButton(item))}
     </nav>
     <button type="button" className="sidebar-help" onClick={openHelp} aria-label="打开 Vico Keyboard 在线使用说明">
       <CircleHelp size={17}/><span className="sidebar-help-copy"><b>需要帮助？</b><span>查看连接与固件指南</span></span>
@@ -239,6 +283,7 @@ function Header({ usbStatus, bleStatus, bleConnecting, syncState, sync, onOpenCo
     <div className="top-actions">
       <button
         className={`connection-summary ${connected ? "connected" : connecting ? "connecting" : "disconnected"}`}
+        data-guide="connection"
         onClick={onOpenConnection}
         aria-haspopup="dialog"
       >
@@ -249,7 +294,7 @@ function Header({ usbStatus, bleStatus, bleConnecting, syncState, sync, onOpenCo
         </span>
         <ChevronDown size={14}/>
       </button>
-      <button className={`connect-btn profile-sync ${syncState}`} onClick={sync}
+      <button data-guide="sync" className={`connect-btn profile-sync ${syncState}`} onClick={sync}
         title={syncState === "unknown" ? "无法读取键盘配置，点击可写入当前预设" : "仅同步当前预设的按键和旋钮按下功能"}
         disabled={!["dirty", "error", "unknown"].includes(syncState)}>
         {["saving", "checking"].includes(syncState) ? <RefreshCw className="spin" size={15}/> :
@@ -309,7 +354,7 @@ function DeviceSelectionDialog({ request, onSelect }) {
   </div>;
 }
 
-function DeviceHero({ connected, mode, batteryPercent, connecting, onOpenConnection }) {
+function DeviceHero({ connected, mode, batteryPercent, connecting, onOpenConnection, brandBitmap }) {
   const battery = Number.isFinite(batteryPercent) ? `${batteryPercent}%` : "--%";
   return <section className="device-hero">
     <div>
@@ -321,7 +366,7 @@ function DeviceHero({ connected, mode, batteryPercent, connecting, onOpenConnect
     <div className="device-visual">
       <div className="glow"/>
       <div className="keyboard-shell">
-        <div className="mini-oled"><b>VICO KEYBOARD</b><span>CLAUDE CODE · WORKING...</span><i/></div>
+        <div className="mini-oled" aria-hidden="true"><OledFrameCanvas bitmap={brandBitmap}/></div>
         <span className="mini-key mini-up">↑</span>
         <div className="mini-knob"><i/></div>
         <span className="mini-key mini-left">←</span>
@@ -390,14 +435,14 @@ function KeyEditor({ mapping, onClose, onChange }) {
 
   return <div className="drawer-backdrop" onMouseDown={onClose}>
     <aside className="drawer" onMouseDown={(e) => e.stopPropagation()}>
-      <div className="drawer-head"><div><span>{mapping.key === 9 ? "KNOB PRESS" : `KEY ${mapping.key}`}</span><h2>设置按键功能</h2></div><button className="ghost square" onClick={onClose}><X size={20}/></button></div>
+      <div className="drawer-head"><div><span>{mapping.key === 9 ? "KNOB PRESS" : `KEY ${mapping.key}`}</span><h2>设置按键功能</h2></div><button className="ghost square" aria-label="关闭按键设置" onClick={onClose}><X size={20}/></button></div>
       {actionGroups.map((group) => <section className="action-section" key={group.label}>
         <h3>{group.label}</h3>
         <div className="action-grid">{group.options.map(([type, value, label, hint]) =>
           <button key={value} className={mapping.value === value ? "selected" : ""} onClick={() => {
             setCapturing(false);
             setShortcutMessage("");
-            if (type === "shortcut") setCustom(value);
+            setCustom(type === "shortcut" ? value : "");
             onChange({ ...mapping, type, value, label });
           }}>
             <span><KeyActionIcon type={type} value={value}/></span><b>{label}</b><small>{hint ?? value}</small>
@@ -426,60 +471,75 @@ function KeyEditor({ mapping, onClose, onChange }) {
   </div>;
 }
 
-function KeysPage({ profile, profiles, syncStates, saveState, selectProfile, updateProfile, usbStatus, bleStatus, bleConnecting, onOpenConnection, liveOledFrame, inputRef }) {
+function KeysPage({ profile, profiles, syncStates, saveState, selectProfile, updateProfile, rememberMappings, syncing, usbStatus, bleStatus, bleConnecting, onOpenConnection, liveOledFrame, inputRef, onGuidePress, onEditing }) {
   const [selected, setSelected] = useState(null);
+  useEffect(() => { onEditing(Boolean(selected)); }, [selected, onEditing]);
   const usbConnected = usbStatus.state === "connected";
   const bleConnected = bleStatus.state === "connected";
   const activeStatus = usbConnected ? usbStatus : bleStatus;
   const current = syncStates[profile.slot];
   const [input, setInput] = useState({ mask:0, angle:0 });
   const source = usbConnected ? "usb" : bleConnected ? "ble" : null;
+  const batteryPercent = source ? activeStatus?.batteryPercent : undefined;
+  const brandBitmap = useMemo(() => renderRuntimePreview({
+    page:"brand", connectionMode:source?.toUpperCase() || "ADV", batteryPercent
+  }), [source, batteryPercent]);
   useEffect(() => {
     setInput({ mask:0, angle:0 });
     if (!source) return;
     const feedback = createInputFeedback(setInput);
     inputRef.current = (from, event) => {
-      if (from === source) feedback.receive(event);
+      if (from !== source) return;
+      feedback.receive(event);
+      // 输入快照的第 1～8 位对应按键，第 9 位对应旋钮按下。
+      if (event.mask) onGuidePress?.(1 + Math.floor(Math.log2(event.mask)));
     };
     return () => {
       inputRef.current = null;
       feedback.dispose();
     };
-  }, [inputRef, source]);
+  }, [inputRef, source, onGuidePress]);
   const pressed = key => (input.mask & (1 << (key - 1))) !== 0;
   const dot = key => current.changed.includes(key) && <i className="pending-dot" aria-label="未同步" title="未同步"/>;
   const knobMapping = profile.mappings.find((item) => item.key === 9);
-  const changeMapping = (next) => {
-    updateProfile({ ...profile, mappings: profile.mappings.map((m) => m.key === next.key ? next : m) });
+  // 每次点选立即保存到本地，整套预设只记录首次修改前的按键。
+  const changeMapping = next => {
+    rememberMappings(profile);
+    updateProfile({ ...profile, mappings:profile.mappings.map(item => item.key === next.key ? next : item) });
     setSelected(next);
   };
+  // 从键盘切换预设时也关闭旧预设的编辑器。
+  useEffect(() => { setSelected(null); }, [profile.id]);
   return <>
     <DeviceHero
       connected={usbConnected || bleConnected}
       mode={usbConnected ? "USB" : bleConnected ? "蓝牙" : null}
-      batteryPercent={activeStatus?.batteryPercent}
+      batteryPercent={batteryPercent}
+      brandBitmap={brandBitmap}
       connecting={usbStatus.state === "connecting" || bleConnecting}
       onOpenConnection={onOpenConnection}
     />
     <section className="content-section">
-      <div className="section-title"><div><p>按键布局</p><h2>选择一个按键进行配置</h2></div><div className="layer-control"><span>当前预设</span><label className="profile-select"><select aria-label="选择当前预设" value={profile.id} onChange={(event) => { setSelected(null); selectProfile(event.target.value); }}>{profiles.map((item) => <option className={syncStates[item.slot].pending ? "pending" : ""} key={item.id} value={item.id}>P{item.slot + 1} · {item.name}{syncStates[item.slot].pending ? "  ●" : ""}</option>)}</select><ChevronDown size={14}/></label></div></div>
+      <div className="section-title"><div><p>按键布局</p><h2>选择一个按键进行配置</h2></div><div className="layer-control" data-guide="profiles"><span>当前预设</span><label className="profile-select"><select aria-label="选择当前预设" value={profile.id} onChange={(event) => { setSelected(null); selectProfile(event.target.value); }}>{profiles.map((item) => <option className={syncStates[item.slot].pending ? "pending" : ""} key={item.id} value={item.id}>P{item.slot + 1} · {item.name}{syncStates[item.slot].pending ? "  ●" : ""}</option>)}</select><ChevronDown size={14}/></label></div></div>
       <div className="sync-note" role="status">
         {saveState === "failed" ? "本地保存失败，请检查磁盘权限" : current.pending ? <>
           <i className="pending-dot"/>
           {current.changed.length > 0 && `${current.changed.length} 个按键有修改 · `}
           {saveState === "saved" ? "已保存到本地" : "正在保存到本地"}，尚未同步到键盘
-          {current.state === "offline" && "（与上次连接时比较）"}
+          {current.state === "offline" && !current.localOnly && "（与上次连接时比较）"}
         </> : current.state === "unknown" ? "无法核对键盘配置，可重新连接或手动同步" :
           current.state === "offline" ? "连接键盘后可检查同步状态" : syncLabels[current.state]}
+        {current.restoreMappings && <button type="button" className="discard-mappings" disabled={syncing}
+          title="取消当前预设所有未同步的按键和旋钮修改，不会写入键盘"
+          onClick={() => updateProfile({ ...profile, mappings:current.restoreMappings })}>
+          <Undo2 size={13}/>取消修改
+        </button>}
       </div>
       <div className="physical-key-layout">
         <div className="layout-oled">
-          <LiveOledCanvas
-            frame={liveOledFrame}
-            connected={usbConnected}
-          />
+          <LiveOledCanvas frame={usbConnected ? liveOledFrame : null} brandBitmap={brandBitmap}/>
         </div>
-        {knobMapping && <button type="button" className="layout-knob" data-held={pressed(9)} onClick={() => setSelected(knobMapping)}>
+        {knobMapping && <button data-guide="key-9" type="button" className="layout-knob" data-held={pressed(9)} onClick={() => setSelected(knobMapping)}>
           {dot(9)}<div style={{ "--knob-angle":input.angle + "deg" }}/><span>旋钮按下</span><b>{knobMapping.label}</b><small>{knobMapping.value}</small>
         </button>}
         {physicalKeySlots.map((slot) => {
@@ -487,6 +547,7 @@ function KeysPage({ profile, profiles, syncStates, saveState, selectProfile, upd
           if (!mapping) return null;
           return <button
             key={mapping.key}
+            data-guide={`key-${mapping.key}`}
             className={`key-card physical-key-card slot-${slot.area}`}
             data-held={pressed(mapping.key)}
             onClick={() => setSelected(mapping)}
@@ -498,7 +559,8 @@ function KeysPage({ profile, profiles, syncStates, saveState, selectProfile, upd
         })}
       </div>
     </section>
-    {selected && <KeyEditor mapping={selected} onClose={() => setSelected(null)} onChange={changeMapping}/>}
+    {selected && profile.mappings.includes(selected) && <KeyEditor mapping={selected}
+      onClose={() => setSelected(null)} onChange={changeMapping}/>}
   </>;
 }
 
@@ -644,7 +706,7 @@ function OledPage({
       <div className="settings-card">
         <h2>显示内容</h2>
         <label htmlFor="oled-content-select">OLED 显示内容</label>
-        <div className="oled-select-wrap">
+        <div className="oled-select-wrap" data-guide="oled">
           <select id="oled-content-select" value={selectedPage} onChange={(event) => selectContent(event.target.value)}>
             {OLED_CONTENT_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
@@ -834,7 +896,7 @@ function RgbPage({ settings, updateSettings, usbStatus, bleStatus, onOpenConnect
       <div className="rgb-settings-card">
         <div className="rgb-master-row"><div><b>RGB 灯光</b><span>关闭后键盘会立即熄灭并记住设置</span></div><Toggle value={settings.enabled} onChange={(enabled) => set({ enabled })}/></div>
         <h2>灯光模式</h2>
-        <div className="rgb-mode-select">
+        <div className="rgb-mode-select" data-guide="rgb">
           <select aria-label="选择灯光模式" value={selectedEffectValue} onChange={(event) => {
             const value = event.target.value;
             if (value === "off") set({ enabled:false });
@@ -971,19 +1033,16 @@ function shortcutFromEvent(event) {
   return [...modifiers, key].join("+");
 }
 
-function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, bleStatus, onRetryAutoConnection }) {
+function SettingsPage({ config, setConfig, version, update, autoConnection, usbStatus, bleStatus, onRetryAutoConnection, onReplayGuide }) {
   const [capturingShortcut, setCapturingShortcut] = useState(false);
   const [shortcutMessage, setShortcutMessage] = useState("");
-  const [updateState, setUpdateState] = useState({
-    status:"idle", percent:0, message:"点击按钮检查新版本"
-  });
   const [onlineState, setOnlineState] = useState({
     status:"connecting", online:null, updatedAt:0, message:"正在获取在线人数…"
   });
   const shortcutButton = useRef(null);
   const setAutostart = async (value) => {
     const actual = window.vico ? await window.vico.setAutostart(value) : value;
-    setConfig({ ...config, startAtLogin:actual });
+    setConfig(current => ({ ...current, startAtLogin:actual }));
   };
   const rows = [
     ["开机时启动 VicoDeck", "登录 Windows 后自动在后台运行", config.startAtLogin, setAutostart],
@@ -1017,40 +1076,11 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
     if (capturingShortcut) shortcutButton.current?.focus();
   }, [capturingShortcut]);
   useEffect(() => {
-    window.vico?.updates?.getState?.().then(setUpdateState).catch(() => {});
-    return window.vico?.updates?.onStateChanged?.(setUpdateState);
-  }, []);
-  useEffect(() => {
     window.vico?.onlinePresence?.getState?.().then(setOnlineState).catch(() => {
       setOnlineState({ status:"offline", online:null, updatedAt:0, message:"在线人数暂不可用" });
     });
     return window.vico?.onlinePresence?.onStateChanged?.(setOnlineState);
   }, []);
-
-  const updateBusy = updateState.status === "checking" || updateState.status === "downloading";
-  const updateButtonLabel = updateState.status === "checking" ? "检查中…"
-    : updateState.status === "available" ? `下载 ${updateState.version || "新版本"}`
-    : updateState.status === "downloading" ? `下载中 ${Math.round(updateState.percent || 0)}%`
-    : updateState.status === "downloaded" ? "重启并安装"
-    : updateState.status === "error" ? "重新检查"
-    : "检查更新";
-  const handleUpdate = async () => {
-    try {
-      if (updateState.status === "available") {
-        setUpdateState(await window.vico.updates.download());
-      } else if (updateState.status === "downloaded") {
-        await window.vico.updates.install();
-      } else {
-        setUpdateState(await window.vico.updates.check());
-      }
-    } catch (error) {
-      setUpdateState((current) => ({
-        ...current,
-        status:"error",
-        message:error.message || "更新操作失败"
-      }));
-    }
-  };
 
   const saveShortcut = async (shortcut) => {
     setShortcutMessage("正在注册快捷键…");
@@ -1086,8 +1116,14 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
 
   return <section className="page-pad settings-page">
     <div className="page-heading"><div className="icon-box"><Settings/></div><div><span>PREFERENCES</span><h1>应用设置</h1><p>控制后台服务、启动方式与更新策略。</p></div></div>
-    <div className="settings-block"><h2>启动与后台</h2>{rows.map(([title, sub, value, change]) => <div className="setting-row" key={title}><div><b>{title}</b><span>{sub}</span></div><Toggle value={value} onChange={change}/></div>)}
-      <div className="setting-row auto-connect-setting">
+    <div className="settings-block">
+      <div data-guide="startup">
+        <h2>启动与后台</h2>
+        {rows.map(([title, sub, value, change]) => <div className="setting-row" key={title}>
+          <div><b>{title}</b><span>{sub}</span></div><Toggle value={value} onChange={change}/>
+        </div>)}
+      </div>
+      <div className="setting-row auto-connect-setting" data-guide="auto-connect">
         <div><b className="auto-connect-title"><i className={`auto-connect-indicator ${connectionIndicatorState}`} aria-hidden="true"/><span className="sr-only">{connectionIndicatorLabel}</span>自动连接 Vico Keyboard</b><span>软件启动、键盘唤醒或物理断线后，按 USB → 蓝牙顺序自动发现并连接小键盘</span><small>{autoConnectStatus}</small></div>
         <div className="auto-connect-controls">
           <label><span>尝试间隔</span><select disabled={!config.autoConnect} value={autoConnectInterval} onChange={(event) => setConfig({ ...config, autoConnectIntervalSeconds:Number(event.target.value) })}>{AUTO_CONNECT_INTERVALS.map((seconds) => <option value={seconds} key={seconds}>{seconds < 60 ? `${seconds} 秒` : `${seconds / 60} 分钟`}</option>)}</select></label>
@@ -1105,8 +1141,18 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
         </div>
       </div>
     </div>
+    <div className="settings-block"><h2>帮助与引导</h2>
+      <div className="setting-row"><div><b>新手引导</b><span>跟随高亮提示，了解按键、屏幕、灯光、后台运行和软件更新。</span></div>
+        <button className="secondary" onClick={onReplayGuide}><Play size={14}/>重新体验</button>
+      </div>
+    </div>
     <div className="settings-block"><h2>设备与更新</h2>
-      <div className="setting-row update-setting"><div><b>VicoDeck</b><span>版本 {version} · Electron / WebHID</span><small className={`update-status ${updateState.status}`}>{updateState.message}</small>{updateState.status === "downloading" && <div className="update-progress"><i style={{ width:`${updateState.percent || 0}%` }}/></div>}</div><button className="secondary" disabled={updateBusy} onClick={handleUpdate}><RefreshCw className={updateBusy ? "spin" : ""} size={15}/>{updateButtonLabel}</button></div>
+      <div className="setting-row update-setting" data-guide="updates">
+        <div><b>VicoDeck</b><span>版本 {version} · Electron / WebHID</span>
+          <UpdateStatus update={update}/>
+        </div>
+        <UpdateAction update={update}/>
+      </div>
       <div className="setting-row online-presence-setting">
         <div><b className="online-presence-title"><i className={`online-presence-indicator ${onlineState.status}`} aria-hidden="true"/>匿名在线人数</b><span>仅发送随机匿名标识、软件版本和心跳时间，不包含设备信息或使用内容</span><small className={`online-presence-status ${onlineState.status}`}>{config.onlinePresenceEnabled === false ? "匿名在线统计已关闭" : onlineState.message}</small></div>
         <div className="online-presence-controls">
@@ -1123,6 +1169,7 @@ function SettingsPage({ config, setConfig, version, autoConnection, usbStatus, b
 export default function App() {
   const [config, setConfig] = useState(null);
   const [page, setPage] = useState("keys");
+  const tour = useOnboarding(config, setConfig, page);
   const [status, setStatus] = useState({ state:"disconnected" });
   const [syncing, setSyncing] = useState(false);
   const [saveState, setSaveState] = useState("saving");
@@ -1141,17 +1188,26 @@ export default function App() {
   const [deviceSelection, setDeviceSelection] = useState(null);
   const [connectionCenterOpen, setConnectionCenterOpen] = useState(false);
   const [liveOledFrame, setLiveOledFrame] = useState(null);
+  // 断开时清掉上一台设备的画面，重连等待首帧时显示品牌页。
+  useEffect(() => {
+    if (status.state !== "connected") setLiveOledFrame(null);
+  }, [status.state]);
   const inputRef = useRef(null);
   const [voiceDeviceEvent, setVoiceDeviceEvent] = useState(null);
   const [voiceTransferActive, setVoiceTransferActive] = useState(false);
   const nativeRecorder = useRecorder({ monitor:false });
   const [changingMic, setChangingMic] = useState(false);
+  const [firmwareBusy, setFirmwareBusy] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const update = useSoftwareUpdate(firmwareBusy || syncing || animationUploading || changingMic ||
+    savingCustomBitmap || voiceTransferActive || nativeRecorder.recording);
   const [autoConnection, setAutoConnection] = useState({ state:"idle", intervalSeconds:30, nextAttemptAt:null });
   const deviceRef = useRef(null);
   const bleDeviceRef = useRef(null);
   const autoConnectionRef = useRef(null);
   const voiceTransferActiveRef = useRef(false);
   const saveTimer = useRef(null);
+  const savedGuide = useRef(null);
   const rgbSyncTimer = useRef(null);
   const lastDeviceProfile = useRef(null);
   const activeOledBitmap = config?.profiles
@@ -1330,14 +1386,18 @@ export default function App() {
     clearTimeout(saveTimer.current);
     let cancelled = false;
     setSaveState("saving");
-    saveTimer.current = setTimeout(async () => {
+    const persist = async () => {
       try {
         const saved = await window.vico?.saveConfig?.(config);
+        if (saved && !cancelled) savedGuide.current = config.onboarding;
         if (!cancelled) setSaveState(saved ? "saved" : "failed");
       } catch {
         if (!cancelled) setSaveState("failed");
       }
-    }, 350);
+    };
+    // 导航后用户可能立即退出，优先保存引导进度；普通设置仍然防抖。
+    if (config.onboarding && savedGuide.current !== config.onboarding) void persist();
+    else saveTimer.current = setTimeout(persist, 350);
     return () => { cancelled = true; clearTimeout(saveTimer.current); };
   }, [config]);
 
@@ -1367,9 +1427,9 @@ export default function App() {
   }, [profileDeviceStatus.state, profileDeviceStatus.activeProfile]);
 
   const transportName = status.state === "connected" ? "usb" : bleStatus.state === "connected" ? "ble" : null;
-  const { states:syncStates, feedback, finish } = useProfileSync(config?.profiles, profileDeviceStatus, transportName);
+  const { states:syncStates, feedback, finish, rememberMappings } = useProfileSync(config?.profiles, profileDeviceStatus, transportName);
   const profile = useMemo(() => config?.profiles.find((p) => p.id === config.activeProfile) || config?.profiles[0], [config]);
-  if (!config || !profile) return <><GlobalSpeechController/><div className="loading"><div className="brand-mark"><span>V</span></div><p>正在准备你的工作台…</p></div></>;
+  if (!config || !profile) return <><GlobalSpeechController/><div className="loading"><BrandIcon/><p>正在准备你的工作台…</p></div></>;
 
   const currentState = syncStates[profile.slot].state;
   const hasFeedback = feedback?.transport === transportName && feedback.sent.some(p => p.mappings === profile.mappings);
@@ -1587,7 +1647,8 @@ export default function App() {
   };
 
   return <><GlobalSpeechController/><div className="app-shell">
-    <Sidebar page={page} setPage={setPage}/>
+    <Sidebar page={page} setPage={setPage} hasUpdate={update.state.hasUpdate} onOpenUpdate={() => setUpdateOpen(true)}/>
+    {updateOpen && <SoftwareUpdateDialog update={update} currentVersion={version} onClose={() => setUpdateOpen(false)}/>}
     <main className="main">
       <Header
         usbStatus={status}
@@ -1605,12 +1666,16 @@ export default function App() {
           saveState={saveState}
           selectProfile={selectProfile}
           updateProfile={updateProfile}
+          rememberMappings={rememberMappings}
+          syncing={syncing}
           usbStatus={status}
           bleStatus={bleStatus}
           bleConnecting={bleConnecting || bleStatus.state === "connecting"}
           onOpenConnection={() => setConnectionCenterOpen(true)}
           liveOledFrame={liveOledFrame}
           inputRef={inputRef}
+          onGuidePress={tour.onPress}
+          onEditing={tour.setEditing}
         />}
         {page === "oled" && (
           <OledPage
@@ -1642,13 +1707,13 @@ export default function App() {
           onOpenConnection={() => setConnectionCenterOpen(true)}
         />}
         {page === "profiles" && <ProfilesPage config={config} syncStates={syncStates} status={profileDeviceStatus} syncing={syncing} onSelectProfile={selectProfile} onRenameProfile={renameProfile} onSyncCurrent={sync} onSyncAll={syncAll}/>}
-        {page === "firmware" && <FirmwarePage onPrepareFlash={prepareFirmwareFlash}/>}
+        {page === "firmware" && <FirmwarePage onPrepareFlash={prepareFirmwareFlash} onFlashBusy={setFirmwareBusy}/>}
         {page === "claude" && <ClaudePage claudeStatus={claudeStatus} usbStatus={status} bleStatus={bleStatus} hooksState={hooksState} activity={activity} installing={hooksInstalling} onOpenConnection={() => setConnectionCenterOpen(true)} onInstallHooks={installHooks} onSendTest={sendTestStatus}/>}
         {page === "speech" && <SpeechPage deviceEvent={voiceDeviceEvent} usbStatus={status} bleStatus={bleStatus}
           onConsumed={event => setVoiceDeviceEvent(current => current === event ? null : current)}
           onOpenConnection={() => setConnectionCenterOpen(true)} onChangeNativeMic={changeNativeMic}
           changingMic={changingMic} micLocked={voiceTransferActive || nativeRecorder.recording || syncing || animationUploading}/>}
-        {page === "settings" && <SettingsPage config={config} setConfig={setConfig} version={version} autoConnection={autoConnection} usbStatus={status} bleStatus={bleStatus} onRetryAutoConnection={() => autoConnectionRef.current?.retryNow()}/>}
+        {page === "settings" && <SettingsPage config={config} setConfig={setConfig} version={version} update={update} autoConnection={autoConnection} usbStatus={status} bleStatus={bleStatus} onReplayGuide={tour.replay} onRetryAutoConnection={() => autoConnectionRef.current?.retryNow()}/>}
       </div>
     </main>
     <DeviceConnectionCenter
@@ -1663,6 +1728,11 @@ export default function App() {
       onDisconnectBle={disconnectBle}
     />
     <DeviceSelectionDialog request={deviceSelection} onSelect={selectDevice}/>
+    {tour.step && !connectionCenterOpen && !deviceSelection && <Onboarding
+      tour={tour} syncState={syncState} connect={connect} connectBle={connectBle}
+      mode={transportName === "usb" ? "USB" : transportName === "ble" ? "蓝牙" : null}
+      connecting={status.state === "connecting" || bleConnecting || bleStatus.state === "connecting"}
+    />}
     {toast && <div className="toast" onAnimationEnd={() => setToast("")}><Sparkles size={15}/>{toast}</div>}
   </div></>;
 }
