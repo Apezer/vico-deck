@@ -2,20 +2,20 @@
   "schemaVersion": 1,
   "device": "Vico Keyboard",
   "board": "DFRobot FireBeetle 2 ESP32-S3",
-  "generatedAt": "2026-12-26T23:52:00+08:00",
+  "generatedAt": "2026-12-29T15:05:50+08:00",
   "releases": [
     {
-      "id": "vico-keyboard-standard-1.0.13",
-      "version": "1.0.13",
+      "id": "vico-keyboard-standard-1.0.14",
+      "version": "1.0.14",
       "category": "keyboard",
       "channel": "stable",
-      "title": "Vico Keyboard 1.0.13",
-      "publishedAt": "2026-12-26",
-      "description": "新增可选的 Windows 原生 USB 麦克风，支持在小键盘或 VicoDeck 上切换。",
+      "title": "Vico Keyboard 1.0.14",
+      "publishedAt": "2026-12-29",
+      "description": "新增 USB 音乐律动，支持在 OLED 显示 QQ 音乐歌词、歌曲信息和动态频谱，并让 RGB 跟随音乐变化。",
       "notes": [
-        "按 KEY4 + KEY8 进入 USB MIC，或通过 VicoDeck 0.2.27 的语音识别页开启，默认关闭",
-        "开启后，Windows 应用可直接录音；切换时请留意重启提示",
-        "原生录音期间可继续使用按键、OLED 和 RGB；保留 USB HID 与蓝牙 Opus 语音通道"
+        "使用 VicoDeck 0.2.29 或更高版本，通过 USB 连接小键盘，在「音乐律动」开启 OLED 显示或 RGB 律动",
+        "支持歌词逐字反白、播放进度和八段频谱，蓝牙模式不传输音乐数据",
+        "音乐联动不会覆盖已保存的像素画、GIF 和灯效，退出联动或传输中断后自动恢复"
       ],
       "target": {
         "chip": "ESP32-S3",
@@ -26,31 +26,31 @@
       "images": [
         {
           "role": "bootloader",
-          "file": "1.0.13/bootloader.bin",
+          "file": "1.0.14/bootloader.bin",
           "address": 0,
           "size": 15104,
           "sha256": "e01a2300de23c8d601e9f2a37684b5dbc83ae37132d5a8833e23520afd895f92"
         },
         {
           "role": "partitions",
-          "file": "1.0.13/partitions.bin",
+          "file": "1.0.14/partitions.bin",
           "address": 32768,
           "size": 3072,
           "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
         },
         {
           "role": "boot_app0",
-          "file": "1.0.13/boot_app0.bin",
+          "file": "1.0.14/boot_app0.bin",
           "address": 57344,
           "size": 8192,
           "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
         },
         {
           "role": "application",
-          "file": "1.0.13/firmware.bin",
+          "file": "1.0.14/firmware.bin",
           "address": 65536,
-          "size": 852848,
-          "sha256": "b2d0130c70d4880f907bb38b2d4491243e0da50b5c3753fd4dff6dfb923f6ad8"
+          "size": 854144,
+          "sha256": "ada2a294e4acc91f3574c9480cfd86d2da851bca54a40a93f07df2f0c9cf82c9"
         }
       ]
     },

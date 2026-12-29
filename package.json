@@ -1,11 +1,15 @@
 {
   "name": "vico-keyboard",
-  "version": "0.2.28",
+  "version": "0.2.29",
   "description": "VicoDeck desktop companion for Vico Keyboard",
   "main": "electron/main.cjs",
   "author": "Vico",
   "license": "MIT",
   "scripts": {
+    "predev": "node native/music/build.cjs",
+    "prestart": "node native/music/build.cjs",
+    "prebuild": "node native/music/build.cjs",
+    "test:music": "node --test test/music.test.mjs",
     "dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "build": "vite build",
     "test": "node test/claude-monitor.test.cjs",
@@ -72,7 +76,10 @@
       "!asserts/vico-keyboard-rounded.ico",
       "package.json"
     ],
-    "extraResources": ["asserts/vico-keyboard-rounded.ico"],
+    "extraResources": [
+      "asserts/vico-keyboard-rounded.ico",
+      { "from": "native/music/bin", "to": "music", "filter": ["QQSession.exe", "AudioSpectrum.exe"] }
+    ],
     "win": {
       "target": "nsis",
       "artifactName": "VicoDeck-Setup-${version}.${ext}",
@@ -80,7 +87,7 @@
       "signAndEditExecutable": false
     },
     "releaseInfo": {
-      "releaseNotesFile": "releases/0.2.28/notes.md"
+      "releaseNotesFile": "releases/0.2.29/notes.md"
     },
     "publish": [
       {

@@ -1,6 +1,16 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vico", {
+  music: {
+    watch: options => ipcRenderer.send("music:watch", options),
+    control: action => ipcRenderer.send("music:control", action),
+    importLrc: (key, text) => ipcRenderer.invoke("music:import", key, text),
+    subscribe(callback) {
+      const listener = (_event, value) => callback(value);
+      ipcRenderer.on("music:update", listener);
+      return () => ipcRenderer.removeListener("music:update", listener);
+    }
+  },
   getConfig: () => ipcRenderer.invoke("config:get"),
   saveConfig: (config) => ipcRenderer.invoke("config:save", config),
   getAutostart: () => ipcRenderer.invoke("autostart:get"),

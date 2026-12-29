@@ -22,7 +22,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .brand-mark { display:block; width:40px; height:40px; }
 .brand-wordmark { display:block; }
 .brand small { display:block; margin-top:4px; color:#6f7783; font-size:8px; letter-spacing:.28em; }
-.sidebar nav { flex:1; }
+.sidebar nav { flex:1; overflow-y:auto; min-height:0; scrollbar-width:thin; }
+.sidebar { min-height:0; }
+@media(max-height:740px) {
+  .sidebar .brand { padding-bottom:12px; }
+  .sidebar nav button { padding-block:8px; }
+}
 .sidebar nav p { color:#545c67; text-transform:uppercase; font-size:10px; letter-spacing:.16em; margin: 18px 12px 8px; }
 .sidebar nav button { border:0; width:100%; display:flex; align-items:center; gap:12px; border-radius:8px; color:#8d95a2; background:transparent; padding:10px 12px; margin:3px 0; cursor:pointer; transition:.18s; }
 .sidebar nav button:hover { color:#d9dde4; background:#15191f; }

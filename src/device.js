@@ -154,6 +154,7 @@ export class VicoDevice {
       this.micId = info.nativeMic && this.nativeVoice ? await findVicoMicrophone().catch(() => null) : null;
       await this.send(COMMAND.DISPLAY_SUBSCRIBE, this.micId ? [1, 1] : [1]);
       this.connectedStatus = {
+        musicUsb:info.musicUsb,
         nativeMic:info.nativeMic,
         nativeVoiceReady:Boolean(this.micId),
         state: "connected",
@@ -297,6 +298,7 @@ export class VicoDevice {
             }
           : { supported:false, maximumBytes:0, stored:false, storedBytes:0, storedCrc:0 };
         this.helloResolver?.({
+          musicUsb:payload[animationOffset + 15] === 1,
           nativeMic:payload[animationOffset + 14] & 0x80 ? Boolean(payload[animationOffset + 14] & 1) : null,
           protocolVersion: payload[0],
           width: payload[1],
@@ -573,6 +575,17 @@ export class VicoDevice {
         storedCrc:0
       }
     });
+  }
+
+  // 音乐只走已握手的 USB，逐包让位于语音、配置事务和 GIF 上传。
+  async writeMusic(packets, current) {
+    const device = this.device;
+    for (const [command, payload] of packets) {
+      if (!current() || !device?.opened || device !== this.device || !this.connectedStatus?.musicUsb ||
+          this.voiceExclusive || this.animationUploading || this.pendingCommand) return false;
+      await this.send(command, payload);
+    }
+    return true;
   }
 
   async writeRuntimePacket(packet) {

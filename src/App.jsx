@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, BatteryMedium, Check, Bluetooth, Calculator, ChevronDown, CircleHelp, Clipboard, Command, Download,
   Eraser, FolderOpen, Gauge, Globe2, Keyboard, Layers3, Mail, Mic, Monitor, Moon, Palette, Pencil,
-  Play, Plus, Power, RefreshCw, Rocket, Save, Settings, SlidersHorizontal,
+  Play, Plus, Power, RefreshCw, Rocket, Save, Settings, SlidersHorizontal, AudioLines,
   Sparkles, Sun, Trash2, Undo2, Upload, Usb, Volume2, WifiOff, X
 } from "lucide-react";
 import { isVicoUsbDevice, VicoBleDevice, VicoDevice } from "./device";
 import ClaudePage from "./ClaudePage";
+import MusicPage from "./music/MusicPage";
 import SpeechPage from "./SpeechPage";
 import FirmwarePage from "./FirmwarePage";
 import SoftwareUpdateDialog, { UpdateAction, UpdateStatus, useSoftwareUpdate } from "./SoftwareUpdate";
@@ -234,7 +235,8 @@ function ClaudeCodeIcon({ size = 18 }) {
 
 function Sidebar({ page, setPage, hasUpdate, onOpenUpdate }) {
   const items = [
-    ["keys", Keyboard, "按键配置"], ["oled", Monitor, "OLED 显示"], ["rgb", Palette, "RGB 灯光"], ["profiles", Layers3, "配置文件"], ["firmware", Download, "固件升级"], ["claude", ClaudeCodeIcon, "Claude Code"], ["speech", Mic, "语音识别"], ["settings", Settings, "设置"]
+    ["keys", Keyboard, "按键配置"], ["oled", Monitor, "OLED 显示"], ["rgb", Palette, "RGB 灯光"], ["profiles", Layers3, "配置文件"], ["firmware", Download, "固件升级"],
+    ["music", AudioLines, "音乐律动"], ["claude", ClaudeCodeIcon, "Claude Code"], ["speech", Mic, "语音识别"], ["settings", Settings, "设置"]
   ];
   const openHelp = () => {
     if (window.vico?.openExternal) {
@@ -1659,6 +1661,11 @@ export default function App() {
         onOpenConnection={() => setConnectionCenterOpen(true)}
       />
       <div className="scroll-area">
+        <MusicPage visible={page === "music"} status={status} deviceRef={deviceRef}
+          connect={() => setConnectionCenterOpen(true)} oledPage={config.oledRuntime.page}
+          codingAlert={config.oledRuntime.autoClaude && ["waiting", "error"].includes(claudeStatus?.state)}
+          busy={voiceTransferActive || nativeRecorder.recording || animationUploading || savingCustomBitmap || syncing || firmwareBusy || changingMic}
+          settings={config.music} update={music => setConfig(current => ({ ...current, music }))}/>
         {page === "keys" && <KeysPage
           profile={profile}
           profiles={config.profiles}

@@ -671,6 +671,8 @@ app.on("before-quit", () => {
   destroyBleBridgeWindow();
 });
 
+require("./music/service.cjs").install({ app, ipcMain, window:() => mainWindow });
+
 ipcMain.handle("config:get", () => readConfig());
 ipcMain.handle("config:save", (_event, config) => {
   const saved = writeConfig(config);

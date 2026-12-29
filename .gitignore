@@ -1,4 +1,5 @@
 node_modules/
+native/music/bin/
 dist/
 release/
 *.log
