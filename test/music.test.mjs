@@ -4,13 +4,66 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {once} from "node:events";
 import {EventEmitter} from "node:events";
-import {defaults, parseLrc, locate, position, lights, MusicSender, musicPackets, needsLyrics, sungPosition} from "../src/music/music.js";
+import {defaults, normalizeMusicSettings, parseLrc, locate, position, lights, MusicSender, musicPackets, needsLyrics, sungPosition} from "../src/music/music.js";
+import {createMusicShortcut, hasMusicShortcut} from "../src/music/music-shortcut.js";
 import {contents, frameAt, previewFrame} from "../src/music/display.js";
 import {lyricLayout} from "../src/music/lyric-layout.js";
 import {calculateCrc32, buildHidReport, parseHidReport} from "../src/twin-protocol.js";
 import {getBitmapPixel} from "../src/oled-bitmap.js";
 import {Lyrics} from "../electron/music/service.cjs";
 import {match} from "../electron/music/qq-lyrics.cjs";
+
+test("总开关默认关闭，兼容旧版两个开关并保留样式和明确关闭的选择", () => {
+  assert.deepEqual(normalizeMusicSettings(), defaults);
+  assert.equal(needsLyrics(true, defaults), false);
+  for (const oled of [false, true]) for (const rgb of [false, true]) {
+    assert.deepEqual(normalizeMusicSettings({oled, rgb, palette:"ice", layout:"minimal"}),
+      {...defaults, enabled:oled || rgb, palette:"ice"});
+  }
+  assert.deepEqual(normalizeMusicSettings({enabled:false, oled:true, rgb:true}), defaults);
+});
+
+test("快捷键以设备实际生效的 Fn 映射为准", () => {
+  const mappings = [{key:8,type:"layer",value:"FN"}];
+  assert(hasMusicShortcut({state:"synced",local:{mappings}}));
+  assert(hasMusicShortcut({state:"dirty",restoreMappings:mappings}));
+  assert(!hasMusicShortcut({state:"dirty",localOnly:true,restoreMappings:mappings}));
+  assert(!hasMusicShortcut({state:"synced",local:{mappings:[{key:8,type:"key",value:"A"}]}}));
+  assert(!hasMusicShortcut(undefined));
+});
+
+test("单独长按 KEY8 两秒只切换一次，组合键、旋钮、忙碌和失联不误触", t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  let now = 0, toggles = 0;
+  t.mock.method(performance, "now", () => now);
+  const shortcut = createMusicShortcut(() => toggles++);
+  const tick = ms => { now += ms; t.mock.timers.tick(ms); };
+  const input = (mask=128, steps=0, allowed=true) => shortcut.receive({mask,steps},allowed);
+  const hold = n => { for(let i=0;i<n;i++) { input(); tick(400); } };
+  for (const interrupt of [() => input(144), () => input(128,1), () => input(128,0,false)]) {
+    hold(2);
+    interrupt();
+    hold(6);
+    input(0);
+  }
+  hold(4);
+  input(0);
+  tick(600);
+  input();
+  tick(2100);
+  input(0);
+  assert.equal(toggles,0);
+  hold(4);
+  input();
+  tick(399);
+  assert.equal(toggles,0);
+  tick(1);
+  hold(6);
+  assert.equal(toggles,1);
+  input(0);
+  hold(5);
+  assert.equal(toggles,2);
+});
 
 test("LRC 多标签、逐字标记、偏移和拖动", () => {
   const rows = parseLrc("[offset:300]\n[00:08.30]测试二\n[00:03.3][00:12:300]<00:03.30>测试一\n[00:16.3]");
@@ -100,7 +153,7 @@ test("歌曲匹配考虑歌手、曲名、时长，排除同名翻唱", () => {
 });
 
 test("频谱叠加歌词，前奏退回歌名，切到后台不取消匹配", () => {
-  const config={...defaults,layout:"spectrum",oled:true};
+  const config={...defaults,layout:"spectrum",enabled:true};
   const track={title:"测试曲",duration:20};
   const rows=parseLrc("[0:2]\r[00:02]第一行\r[00:04]第二行");
   assert.equal(needsLyrics(false,config),true);
@@ -196,6 +249,24 @@ test("19 分片、CRC、进度条、灯光与频谱布局一致", () => {
   assert(!getBitmapPixel(preview,76,63));
   assert(getBitmapPixel(preview,2,25));
   assert(!getBitmapPixel(preview,2,24));
+});
+
+test("关闭总开关中止在途帧，只发送一次 OLED 和 RGB 共同退出的指令",async()=>{
+  const writes=[];
+  const usb={device:{},connectedStatus:{musicUsb:true},async writeMusic(p,current){
+    writes.push({p,current});
+    return true;
+  }};
+  const sender=new MusicSender();
+  const frame={bitmap:new Uint8Array(1024),rgb:new Uint8Array(24)};
+  const pending=sender.update(usb,frame,0);
+  assert.equal(writes[0].p.at(-1)[1][0],3);
+  await sender.release(usb,false);
+  await pending;
+  await sender.release(usb,false);
+  assert.equal(writes[0].current(),false);
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1].p,[[0x43,new Uint8Array(38)]]);
 });
 
 test("旧固件不发送、慢写不排队、静态帧限频、恢复与重连",async()=>{

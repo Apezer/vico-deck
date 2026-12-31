@@ -1,9 +1,13 @@
 .music-page { max-width:1260px; margin:auto; }
-.music-page .page-heading { margin-bottom:20px; }
-.music-page .music-device { margin-left:auto; display:flex; gap:8px; align-items:center; color:var(--accent); font-size:12px;
+.music-page .page-heading { margin-bottom:20px; flex-wrap:wrap; }
+.music-heading-actions { margin-left:auto; display:flex; align-items:center; gap:18px; }
+.music-master { display:flex; align-items:center; gap:12px; border-left:1px solid #303741; padding:4px 0 4px 18px; font-size:13px; cursor:pointer; }
+.music-master .toggle span { margin:0; }
+.music-page .music-device { display:flex; gap:8px; align-items:center; color:var(--accent); font-size:12px;
   padding:9px 12px; background:var(--accent-soft); border:1px solid #d6ff3833; border-radius:8px; cursor:pointer; }
 .music-page .music-device:disabled { color:#b8c2ce; background:#15191f; border-color:#2a3038; cursor:default; }
-.music-player,.music-grid>section { background:#11151a; border:1px solid #242a32; border-radius:12px; padding:20px 24px; }
+.music-player,.music-idle,.music-grid>section { background:#11151a; border:1px solid #242a32; border-radius:12px; padding:20px 24px; }
+.music-idle { display:flex; align-items:center; gap:12px; color:#a3acba; font-size:13px; }
 .music-player { display:grid; grid-template-columns:80px minmax(0,1fr) auto; align-items:center; gap:14px 20px;
   background:radial-gradient(ellipse at top left,#222a24,transparent 65%),#11151a; }
 .music-cover { display:grid; place-items:center; height:80px; border-radius:9px; color:var(--accent); background:#0c1014; overflow:hidden; }
@@ -39,6 +43,7 @@
 .music-grid h2 { font-size:15px; margin:0; }
 .music-stage { height:185px; margin:18px 0 10px; background:#090c0f; border:1px solid #1e242b; border-radius:9px; display:grid; place-items:center; }
 .music-screen { width:min(90%,256px); font-size:12px; text-align:center; }
+.music-screen span { color:#828d9d; }
 .music-screen canvas { width:100%; display:block; image-rendering:pixelated; filter:grayscale(1) brightness(1.15); }
 .music-stage .rgb-product-preview { margin:0; width:190px; }
 .music-stage .rgb-led { border-width:2px; opacity:1; filter:brightness(1.7); transition:color .055s linear; }
@@ -53,5 +58,4 @@
 .music-grid .music-actions button { font-size:12px; display:flex; gap:6px; align-items:center; }
 @media(max-width:1000px) {
   .music-grid { grid-template-columns:1fr; }
-  .music-page .page-heading { flex-wrap:wrap; }
 }

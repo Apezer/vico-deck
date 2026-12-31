@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { lights, locate, MusicSender, needsLyrics, parseLrc, position, sungPosition } from "./music.js";
 import { contents, frameAt, previewFrame, renderText } from "./display.js";
+import { createMusicShortcut } from "./music-shortcut.js";
+import { createBlankBitmap } from "../oled-bitmap.js";
+import { drawGfxText } from "../gfx-font.js";
+
+function switchNotice(enabled) {
+  const bitmap = createBlankBitmap();
+  drawGfxText(bitmap, "MUSIC SYNC", 34, 12);
+  drawGfxText(bitmap, enabled ? "ON" : "OFF", enabled ? 52 : 46, 32, 2);
+  return {bitmap, progress:0};
+}
 
 function initial() {
   return {track:{}, rows:[], origin:"", spectrum:null, graceUntil:0, suppressed:false,
@@ -32,18 +42,56 @@ function receive(model, message) {
 
 // 页面不在前台时保持同一条订阅，避免导航、最小化或换歌使同步时钟反复重置。
 export default function useMusic(props, settings) {
-  const {visible, status, deviceRef, busy, oledPage} = props;
+  const {visible, status, deviceRef, busy, oledPage, musicKeyRef, shortcutEnabled, update, codingAlert} = props;
   const usb = status.state === "connected" && status.musicUsb;
-  const active = Boolean(visible || (usb && (settings.oled || settings.rgb)));
+  const [notice, setNotice] = useState(null);
+  const showingNotice = usb && notice === settings.enabled && !busy && !codingAlert;
+  // 关闭后即使正停留在音乐页，也要释放音乐会话、频谱采集和 USB 临时图层。
+  const active = settings.enabled && (visible || usb) && !showingNotice;
   const [view, setView] = useState({track:{}, time:0, rgb:[]});
   const model = useRef(initial());
   const sender = useRef(new MusicSender());
   const live = useRef();
-  live.current = {visible, usb, busy, settings, codingAlert:props.codingAlert};
+  live.current = {visible, usb, busy, settings, codingAlert, shortcutEnabled, update};
   const api = window.vico?.music;
+
+  // 独立于播放订阅：关掉总开关后也能用键盘重新打开，不依赖当前所在页面。
+  useEffect(() => {
+    if (!usb || !api) return;
+    const shortcut = createMusicShortcut(() => {
+      const current = live.current;
+      if (!current.usb || current.busy || !current.shortcutEnabled) return;
+      const enabled = !current.settings.enabled;
+      current.update({...current.settings, enabled});
+      if (!current.codingAlert) setNotice(enabled);
+    });
+    musicKeyRef.current = input => shortcut.receive(input, live.current.shortcutEnabled && !live.current.busy);
+    return () => {
+      musicKeyRef.current = null;
+      shortcut.cancel();
+    };
+  }, [usb, api, musicKeyRef]);
+
+  // 复用临时图层提示开关状态，不保存到键盘。提示期间不与普通歌词帧争用 USB。
+  useEffect(() => {
+    if (notice === null) return;
+    if (!showingNotice) {
+      setNotice(null);
+      return;
+    }
+    const device = deviceRef.current;
+    const output = sender.current;
+    output.update(device, switchNotice(notice), performance.now());
+    const timer = setTimeout(() => setNotice(null), 1000);
+    return () => {
+      clearTimeout(timer);
+      output.release(device, live.current.busy);
+    };
+  }, [notice, showingNotice, deviceRef]);
 
   useEffect(() => {
     if (!active || !api) {
+      model.current = initial();
       setView({track:{}, time:0, rgb:[]});
       return;
     }
@@ -58,7 +106,7 @@ export default function useMusic(props, settings) {
       const playing = t.status === "Playing";
       const hold = t.status === "Paused" && state.graceUntil > now;
       const spectrum = c.layout === "spectrum";
-      const analyze = !!(playing && (c.rgb || (spectrum && (visible || c.oled))));
+      const analyze = playing;
       const online = !!(c.online && needsLyrics(visible, c));
       const watch = Number(online) + 2 * Number(analyze);
       if (watch !== lastWatch) {
@@ -91,11 +139,11 @@ export default function useMusic(props, settings) {
         state.bitmap = frameAt(state.pages, sung, c.highlight);
         state.lastSweep = now;
       }
-      const oled = c.oled && !state.suppressed && !codingAlert && state.bitmap;
-      const requested = Boolean(usb && t.key && (playing || hold) && (oled || c.rgb));
+      const oled = !state.suppressed && !codingAlert && state.bitmap;
+      const requested = Boolean(c.enabled && usb && t.key && (playing || hold));
       if (busy || !usb) output.reset();
       else output.update(deviceRef.current, requested ? {
-        bitmap:oled || null, progress, spectrum, bands, rgb:c.rgb ? rgb : null
+        bitmap:oled || null, progress, spectrum, bands, rgb
       } : null, now);
       if (!visible || now - lastDraw < (analyze ? 39 : 100)) return;
       lastDraw = now;
@@ -114,17 +162,13 @@ export default function useMusic(props, settings) {
       clearInterval(timer);
       unsubscribe();
       api.watch({active:false});
-      output.reset();
-      // 即使最后一个开关关闭后不再轮询，也主动释放图层。异常退出另有固件超时。
-      if (deviceRef.current?.connectedStatus?.musicUsb && !live.current.busy)
-        deviceRef.current.writeMusic([[0x43, new Uint8Array(38)]], () => true).catch(() => {});
+      output.release(deviceRef.current, live.current.busy);
     };
   }, [active, api, deviceRef]);
 
   // 用户通过 Fn 或 OLED 页面主动切换内容时，本首歌曲不再抢占屏幕。
   useEffect(() => {
-    if (model.current.track.key && live.current.settings.oled) model.current.suppressed = true;
+    if (model.current.track.key && live.current.settings.enabled) model.current.suppressed = true;
   }, [oledPage]);
-  useEffect(() => { model.current.suppressed = false; }, [settings.oled]);
   return { ...view, resume:() => { model.current.suppressed = false; } };
 }

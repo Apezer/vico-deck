@@ -2,7 +2,6 @@ import {useState, useRef} from "react";
 import { Music2, AudioLines, Pause, Play, SkipBack, SkipForward, RefreshCw, FileMusic, Usb } from "lucide-react";
 import { OledFrameCanvas } from "../LiveOledCanvas";
 import useMusic from "./useMusic";
-import { defaults } from "./music.js";
 import "./music.css";
 
 const origins = {
@@ -60,9 +59,7 @@ function Player({track, view}) {
 }
 
 export default function MusicPage(props) {
-  const {visible, settings, update, status, connect, busy} = props;
-  const config = {...defaults, ...settings};
-  if (config.layout === "minimal") config.layout = "adaptive";
+  const {visible, settings:config, update, status, connect, busy} = props;
   const set = patch => update({...config, ...patch});
   const view = useMusic(props, config);
   const file = useRef(null);
@@ -72,8 +69,8 @@ export default function MusicPage(props) {
   const api = window.vico?.music;
   const t = view.track;
   const connected = status.state === "connected";
-  const message = !api ? "请在 Windows 桌面版中使用" : !connected ? "仅预览 · 连接 USB"
-    : !status.musicUsb ? "仅预览 · 请升级支持音乐律动的固件" : busy ? "设备忙 · 已暂停发送"
+  const message = !api ? "请在 Windows 桌面版中使用" : !connected ? (config.enabled ? "仅预览 · 连接 USB" : "连接 USB")
+    : !status.musicUsb ? "请升级键盘固件" : !config.enabled ? "USB 已连接" : busy ? "设备忙 · 已暂停发送"
     : view.error ? "USB 发送失败，正在重试" : view.sending ? "USB 联动中" : "USB 已就绪";
 
   async function importFile(e) {
@@ -96,16 +93,26 @@ export default function MusicPage(props) {
   return <section className="content-section music-page">
     <div className="page-heading">
       <div className="icon-box"><AudioLines size={24}/></div>
-      <div><span>Music sync</span><h1>音乐律动</h1><p>播放时自动联动，暂停 15 秒后恢复原来的画面和灯效。</p></div>
-      <button className="music-device" disabled={connected} onClick={connect}><Usb size={15}/>{message}</button>
+      <div><span>Music sync</span><h1>音乐律动</h1><p>
+        {connected && status.musicUsb && props.shortcutEnabled ? "单独长按 KEY8（Fn）2 秒可切换总开关。" : "总开关同时控制 OLED 和 RGB。"}
+        暂停播放 15 秒后恢复原画面和灯效。
+      </p></div>
+      <div className="music-heading-actions">
+        <button className="music-device" disabled={connected} onClick={connect}><Usb size={15}/>{message}</button>
+        <label className="music-master">总开关
+          <Switch label="音乐律动总开关" value={config.enabled} onChange={enabled => set({enabled})}/>
+        </label>
+      </div>
     </div>
-    <Player track={t} view={view}/>
+    {config.enabled ? <Player track={t} view={view}/> :
+      <div className="music-idle"><Music2 size={18}/>音乐律动已关闭。开启后，OLED 和 RGB 将跟随 QQ 音乐同步变化。</div>}
     <div className="music-grid">
       <section>
-        <header><h2>OLED 音乐显示</h2><Switch label="OLED 音乐显示" value={config.oled} onChange={oled => set({oled})}/></header>
-        <div className="music-stage"><div className="music-screen">{view.bitmap
+        <header><h2>OLED 音乐显示</h2></header>
+        <div className="music-stage"><div className="music-screen">{!config.enabled ? <span>OLED 预览已暂停</span> : view.bitmap
           ? <OledFrameCanvas bitmap={view.bitmap} label="128 × 64 音乐画面预览"/> : "暂时无法预览画面"}</div></div>
-        <div className="music-note">{props.codingAlert && config.oled ? "正在为 Claude Code 提醒让出屏幕"
+        <div className="music-note">{!config.enabled ? "128 × 64 · 可预先设置显示样式" :
+          props.codingAlert ? "正在为 Claude Code 提醒让出屏幕"
           : view.suppressed ? <button onClick={view.resume}>已切换 OLED 页面 · 恢复本首歌词</button>
           : !t.key ? "128 × 64 · 实时预览" : <>{origins[view.origin]}
             {config.highlight && view.currentLine && (view.timed ? " · 逐字时间轴" : " · 按句估算进度")}</>}</div>
@@ -130,17 +137,17 @@ export default function MusicPage(props) {
         {error && <p role="alert">{error}</p>}
       </section>
       <section>
-        <header><h2>RGB 音乐律动</h2><Switch label="RGB 音乐律动" value={config.rgb} onChange={rgb => set({rgb})}/></header>
+        <header><h2>RGB 音乐律动</h2></header>
         <div className="music-stage">
           <div className="rgb-product-preview">
             <img alt="键盘律动预览" src={import.meta.env.BASE_URL + "rgb-keyboard-layout.png"}/>
             <span className="rgb-led-layer" aria-hidden="true">
               {Array.from({length:8}, (_,i) => <i key={i} className={"rgb-led rgb-led-key-" + (i+1)}
-                style={{color:config.rgb && view.rgb.length ? "rgb(" + view.rgb.slice(3*i,3*i+3).join(",") + ")" : "#34383d"}}/>)}
+                style={{color:config.enabled && view.rgb.length ? "rgb(" + view.rgb.slice(3*i,3*i+3).join(",") + ")" : "#34383d"}}/>)}
             </span>
           </div>
         </div>
-        <div className="music-note">{view.audioError ? "音频设备暂不可用，正在重试" : !config.rgb ? "开启后，灯光随音乐变化" :
+        <div className="music-note">{!config.enabled ? "可预先设置律动模式和配色" : view.audioError ? "音频设备暂不可用，正在重试" :
           t.status === "Playing" ? "系统音频 · 八频段分析" : "正在等待播放"}</div>
         <label>律动模式<select value={config.effect} onChange={e => set({effect:e.target.value})}>
           <option value="bands">八频律动</option><option value="beat">节拍闪烁</option><option value="pulse">音乐呼吸</option>

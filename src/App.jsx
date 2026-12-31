@@ -8,6 +8,8 @@ import {
 import { isVicoUsbDevice, VicoBleDevice, VicoDevice } from "./device";
 import ClaudePage from "./ClaudePage";
 import MusicPage from "./music/MusicPage";
+import { normalizeMusicSettings } from "./music/music";
+import { hasMusicShortcut } from "./music/music-shortcut";
 import SpeechPage from "./SpeechPage";
 import FirmwarePage from "./FirmwarePage";
 import SoftwareUpdateDialog, { UpdateAction, UpdateStatus, useSoftwareUpdate } from "./SoftwareUpdate";
@@ -1195,6 +1197,7 @@ export default function App() {
     if (status.state !== "connected") setLiveOledFrame(null);
   }, [status.state]);
   const inputRef = useRef(null);
+  const musicKeyRef = useRef(null);
   const [voiceDeviceEvent, setVoiceDeviceEvent] = useState(null);
   const [voiceTransferActive, setVoiceTransferActive] = useState(false);
   const nativeRecorder = useRecorder({ monitor:false });
@@ -1248,7 +1251,10 @@ export default function App() {
       }
     };
     deviceRef.current = new VicoDevice(setStatus, setLiveOledFrame, receiveRuntimeSettings,
-      event => receiveVoiceEvent("usb", event), input => inputRef.current?.("usb", input), nativeRecorder);
+      event => receiveVoiceEvent("usb", event), input => {
+        inputRef.current?.("usb", input);
+        musicKeyRef.current?.(input);
+      }, nativeRecorder);
     bleDeviceRef.current = new VicoBleDevice(setBleStatus, () => {}, receiveRuntimeSettings,
       event => receiveVoiceEvent("ble", event), input => inputRef.current?.("ble", input));
     autoConnectionRef.current = new AutoConnectionManager({
@@ -1291,6 +1297,7 @@ export default function App() {
               : savedRuntime.page
         },
         rgb:{ ...fallbackConfig.rgb, ...(saved?.rgb || {}) },
+        music:normalizeMusicSettings(saved?.music),
         startAtLogin:autostart
       });
       setVersion(appVersion);
@@ -1662,6 +1669,7 @@ export default function App() {
       />
       <div className="scroll-area">
         <MusicPage visible={page === "music"} status={status} deviceRef={deviceRef}
+          musicKeyRef={musicKeyRef} shortcutEnabled={hasMusicShortcut(syncStates[status.activeProfile])}
           connect={() => setConnectionCenterOpen(true)} oledPage={config.oledRuntime.page}
           codingAlert={config.oledRuntime.autoClaude && ["waiting", "error"].includes(claudeStatus?.state)}
           busy={voiceTransferActive || nativeRecorder.recording || animationUploading || savingCustomBitmap || syncing || firmwareBusy || changingMic}

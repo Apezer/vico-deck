@@ -1,9 +1,19 @@
 import { calculateCrc32 } from "../twin-protocol.js";
 
 export const defaults = {
-  oled:false, rgb:false, online:false, layout:"adaptive", spectrumLyrics:true, highlight:true, offset:0,
+  enabled:false, online:false, layout:"adaptive", spectrumLyrics:true, highlight:true, offset:0,
   effect:"bands", palette:"aurora", brightness:50, gain:100
 };
+
+// 旧版独立控制两路输出。只在首次读取旧配置时合并，不让旧字段覆盖用户主动关闭的总开关。
+export function normalizeMusicSettings(saved) {
+  const {oled, rgb, enabled, ...options} = saved || {};
+  return {
+    ...defaults, ...options,
+    enabled:typeof enabled === "boolean" ? enabled : oled === true || rgb === true,
+    layout:options.layout === "minimal" ? "adaptive" : options.layout || defaults.layout
+  };
+}
 
 export function parseLrc(text) {
   const offset = Number(text.match(/\[offset:([+-]?\d+)\]/i)?.[1] || 0) / 1000;
@@ -68,7 +78,7 @@ export function sungPosition(row, next, time, duration) {
 
 // 托盘运行时，频谱上方的歌词也要跟着 QQ 音乐换歌，不能因页面隐藏而取消查询。
 export function needsLyrics(visible, config) {
-  return Boolean(visible || (config.oled && config.layout !== "player" &&
+  return config.enabled && (visible || (config.layout !== "player" &&
     (config.layout !== "spectrum" || config.spectrumLyrics !== false)));
 }
 
@@ -141,6 +151,13 @@ export class MusicSender {
   reset() {
     this.busy = this.sent = this.device = null;
     this.error = false;
+  }
+  // 先让正在上传的旧帧失效，再发一条标志全零的心跳，立即交还屏幕和灯光。
+  release(device, busy) {
+    const ownsOutput = this.device === device?.device && (this.sent || this.busy);
+    this.reset();
+    if (ownsOutput && !busy && device?.connectedStatus?.musicUsb)
+      return device.writeMusic(musicPackets({}, false), () => true).catch(() => {});
   }
   update(device, frame, now) {
     if (!device?.connectedStatus?.musicUsb) { this.reset(); return; }

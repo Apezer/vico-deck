@@ -1,6 +1,6 @@
 {
   "name": "vico-keyboard",
-  "version": "0.2.29",
+  "version": "0.2.30",
   "description": "VicoDeck desktop companion for Vico Keyboard",
   "main": "electron/main.cjs",
   "author": "Vico",
@@ -87,7 +87,7 @@
       "signAndEditExecutable": false
     },
     "releaseInfo": {
-      "releaseNotesFile": "releases/0.2.29/notes.md"
+      "releaseNotesFile": "releases/0.2.30/notes.md"
     },
     "publish": [
       {
