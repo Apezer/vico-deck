@@ -91,9 +91,7 @@ export class VicoDevice {
       this.voiceExclusive = event.type === "recording" || event.type === "transfer";
       onVoice(event);
     });
-    this.helloResolver = null;
-    this.helloRejecter = null;
-    this.helloTimer = null;
+    this.pendingHandshake = null;
     this.pendingCommand = null;
     this.connectedStatus = null;
     this.runtimeWriteQueue = Promise.resolve();
@@ -180,7 +178,6 @@ export class VicoDevice {
       device.removeEventListener("inputreport", this.handleInputReport);
       if (device.opened) await device.close().catch(() => {});
       this.device = null;
-      this.clearHandshake();
       this.clearPendingCommand(new Error("设备连接已关闭"));
       this.onStatus({ state: "disconnected" });
       throw error;
@@ -222,24 +219,22 @@ export class VicoDevice {
   }
 
   async performHandshake() {
-    this.clearHandshake();
-    const response = new Promise((resolve, reject) => {
-      this.helloResolver = resolve;
-      this.helloRejecter = reject;
-      this.helloTimer = setTimeout(
-        () => reject(new Error("Vico 固件未响应身份握手，请烧录支持数字孪生的新固件")),
-        1800
-      );
-    });
-    await this.send(COMMAND.HELLO, [1]);
-    return response.finally(() => this.clearHandshake());
-  }
-
-  clearHandshake() {
-    clearTimeout(this.helloTimer);
-    this.helloTimer = null;
-    this.helloResolver = null;
-    this.helloRejecter = null;
+    if (this.pendingHandshake) throw new Error("正在验证键盘身份");
+    // 枚举中途断开时，sendReport 本身也可能没有返回。让断开、超时和
+    // 发送失败都能结束同一次等待，避免自动连接器一直停在 USB 握手。
+    try {
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("Vico 固件未响应身份握手，请烧录支持数字孪生的新固件")),
+          1800
+        );
+        this.pendingHandshake = { resolve, reject, timer };
+        this.send(COMMAND.HELLO, [1]).catch(reject);
+      });
+    } finally {
+      clearTimeout(this.pendingHandshake.timer);
+      this.pendingHandshake = null;
+    }
   }
 
   clearPendingCommand(error) {
@@ -297,7 +292,7 @@ export class VicoDevice {
               ) >>> 0
             }
           : { supported:false, maximumBytes:0, stored:false, storedBytes:0, storedCrc:0 };
-        this.helloResolver?.({
+        this.pendingHandshake?.resolve({
           musicUsb:payload[animationOffset + 15] === 1,
           nativeMic:payload[animationOffset + 14] & 0x80 ? Boolean(payload[animationOffset + 14] & 1) : null,
           protocolVersion: payload[0],
@@ -322,7 +317,7 @@ export class VicoDevice {
           animation
         });
       } else {
-        this.helloRejecter?.(new Error("设备身份握手无效，连接已取消"));
+        this.pendingHandshake?.reject(new Error("设备身份握手无效，连接已取消"));
       }
       return;
     }
@@ -387,7 +382,7 @@ export class VicoDevice {
       this.voiceReceiver.reset();
       this.voiceExclusive = false;
       this.animationUploading = false;
-      this.clearHandshake();
+      this.pendingHandshake?.reject(new Error("键盘已断开"));
       this.clearPendingCommand(new Error("键盘已断开"));
       this.connectedStatus = null;
       this.onStatus({ state: "disconnected" });
@@ -403,7 +398,7 @@ export class VicoDevice {
     this.voiceReceiver.reset();
     this.voiceExclusive = false;
     this.animationUploading = false;
-    this.clearHandshake();
+    this.pendingHandshake?.reject(new Error("键盘已断开"));
     this.clearPendingCommand(new Error("键盘已断开"));
     if (device?.opened) {
       await device.sendReport(
@@ -620,6 +615,8 @@ export class VicoBleDevice {
     this.voiceExclusive = false;
     this.voiceReceiver = new VoiceTransferReceiver((event) => {
       this.voiceExclusive = event.type === "recording" || event.type === "transfer";
+      // 若蓝牙恰好漏掉了暂停通知，录音开始包也应让实时通道静音。
+      if (event.type === "recording") void this.liveMic?.pauseForVoice();
       onVoice(event);
     });
     this.disconnectPromise = Promise.resolve();
@@ -629,6 +626,7 @@ export class VicoBleDevice {
   }
 
   clearConnectionState() {
+    this.liveMic?.disconnected();
     if (this.voiceExclusive) this.onVoice({ type:"error", message:"蓝牙 GATT 已断开，语音录音已取消" });
     this.connectedStatus = null;
     this.sessionActive = false;
@@ -661,6 +659,10 @@ export class VicoBleDevice {
 
   handleIncomingBytes(bytes) {
     const value = Uint8Array.from(bytes || []);
+    if (value[0] === 0xa7) {
+      this.liveMic?.receive(value);
+      return;
+    }
     let profilePacket = null;
     try {
       profilePacket = parseBleProfilePacket(value);
@@ -787,10 +789,10 @@ export class VicoBleDevice {
       await this.refreshProfileInfo();
     } catch {
       // 保留蓝牙连接，允许用户手动写入或重新连接后再检查。
-    } finally {
-      this.publishProfileStatus({ profilesLoading:false });
     }
-    await this.setVoiceSession(true).catch(() => {});
+    // 自动开启麦克风必须等到固件登记了本次语音通道，不能只看 GATT 是否连上。
+    const voiceReady = await this.setVoiceSession(true).catch(() => false);
+    this.publishProfileStatus({ profilesLoading:false, voiceReady });
   }
 
   handleBridgeEvent(event) {
@@ -832,16 +834,34 @@ export class VicoBleDevice {
     return status;
   }
 
-  async autoConnect() {
+  async autoConnect(signal) {
     if (this.sessionActive && this.connectedStatus) return this.connectedStatus;
-    const status = await this.bridge().command("auto-connect");
-    if (status?.state === "connected") {
-      this.applyConnectedStatus(status);
-      await this.initializeSession();
-    } else if (status?.state === "unsupported") {
-      this.onStatus(status);
+    if (signal?.aborted) return null;
+    const attemptId = crypto.randomUUID();
+    const cancel = () => {
+      this.onStatus({ state:"disconnected" });
+      void this.bridge().command("cancel-auto-connect", { attemptId }).catch(() => {});
+    };
+    this.onStatus({ state:"connecting", name:"Vico Keyboard" });
+    signal?.addEventListener("abort", cancel, { once:true });
+    let status;
+    try {
+      status = await this.bridge().command("auto-connect", { attemptId });
+    } catch (error) {
+      if (signal?.aborted) return null;
+      this.onStatus({ state:"disconnected" });
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
-    return status;
+    if (signal?.aborted) return null;
+    if (status?.state !== "connected") {
+      this.onStatus(status || { state:"disconnected" });
+      return status;
+    }
+    this.applyConnectedStatus(status);
+    await this.initializeSession();
+    return this.connectedStatus;
   }
 
   async request() {
@@ -913,6 +933,13 @@ export class VicoBleDevice {
     return this.bridge().command("write", {
       packets:[Array.from(buildVoiceSessionPacket(enabled))]
     });
+  }
+
+  /** 直接排入桥接层的单包写队列，不等待整张 OLED 位图发送完。 */
+  async sendLiveMicControl(packet) {
+    // 按住说话期间不抢占采音，但仍允许实时通道发送续租和停止命令。
+    if (!this.sessionActive || (this.voiceExclusive && packet[3] === 1)) return false;
+    return this.bridge().command("write", { packets:[Array.from(packet)] });
   }
 
   async writeRuntimePacket(packet) {

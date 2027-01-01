@@ -16,6 +16,7 @@ export class AutoConnectionManager {
   constructor({
     restoreUsb,
     restoreBle,
+    hasUsb,
     disconnectUsb = () => {},
     disconnectBle = () => {},
     isConnected,
@@ -29,6 +30,10 @@ export class AutoConnectionManager {
   }) {
     this.restoreUsb = restoreUsb;
     this.restoreBle = restoreBle;
+    this.hasUsb = hasUsb;
+    this.usbProbes = new Set();
+    this.bleScan = null;
+    this.manualConnecting = false;
     this.disconnectUsb = disconnectUsb;
     this.disconnectBle = disconnectBle;
     this.isConnected = isConnected;
@@ -43,7 +48,7 @@ export class AutoConnectionManager {
     this.lastTransport = null;
     this.manualPaused = false;
     this.running = false;
-    // 连接尝试进行期间如果发现了新的传输通道，当前轮结束后立即再试一次。
+    // USB 握手必须串行；蓝牙自动扫描则可以被新出现的 USB 打断。
     this.immediateRetryPending = false;
     this.timer = null;
     this.destroyed = false;
@@ -57,6 +62,7 @@ export class AutoConnectionManager {
     this.lastTransport = lastTransport === "ble" ? "ble" : lastTransport === "usb" ? "usb" : null;
 
     if (!this.enabled) {
+      this.cancelDiscovery();
       this.immediateRetryPending = false;
       this.clearScheduledAttempt();
       this.publish({ state:"disabled", nextAttemptAt:null });
@@ -80,37 +86,73 @@ export class AutoConnectionManager {
   }
 
   setBusy(busy) {
-    if (!busy && this.enabled && !this.manualPaused && !this.isConnected()) this.schedule(0);
+    if (!busy && this.enabled && !this.manualPaused && !this.isConnected()) this.schedule(0, true);
   }
 
   notifyConnected(transport) {
     // 自动连接关闭或用户主动断开后，不允许迟到的连接事件覆盖当前状态。
     if (!this.enabled || this.manualPaused) return;
+    this.clearUsbProbes();
     this.immediateRetryPending = false;
     this.clearScheduledAttempt();
     this.publish({ state:"connected", transport, nextAttemptAt:null });
   }
 
-  notifyDisconnected() {
-    if (!this.enabled || this.manualPaused) return;
-    // 自动扫描失败也会发布 disconnected；运行中的这类状态不能触发紧密重试。
-    // 真正新出现的 USB 通道由 notifyTransportAvailable() 单独处理。
-    if (this.running) return;
+  notifyDisconnected(previousTransport) {
+    if (!this.enabled || this.manualPaused || this.manualConnecting || this.destroyed) return;
+    if (previousTransport === "ble" && this.hasUsb) this.probeUsbAfterBleLoss();
+    // 读取预设等初始化工作尚未完成时，也可能已经拨动了开关。
+    if (this.running) {
+      if (previousTransport) this.notifyTransportAvailable();
+      return;
+    }
     this.schedule(0, true);
   }
 
   /** USB 枚举或其他物理通道刚变为可用时，打断原来的定时等待。 */
   notifyTransportAvailable() {
-    if (!this.enabled || this.manualPaused || this.isConnected()) return false;
+    if (!this.enabled || this.manualPaused || this.manualConnecting || this.destroyed ||
+        this.isConnected() || this.isBusy()) return false;
     if (this.running) {
       this.immediateRetryPending = true;
+      this.bleScan?.abort();
       return true;
     }
     this.schedule(0, true);
     return true;
   }
 
+  // WebHID 的 connect 有时晚到或缺失。只在蓝牙真实断开后的首秒补查，
+  // 不在等待休眠键盘时持续轮询，也不在探测过程中打开设备。
+  probeUsbAfterBleLoss() {
+    this.clearUsbProbes();
+    for (const delay of [200, 500, 1000]) {
+      const timer = this.setTimer(async () => {
+        try {
+          if (await this.hasUsb() && this.usbProbes.has(timer)) this.notifyTransportAvailable();
+        } catch {
+          // 系统仍在枚举，余下的补查和正常重试继续执行。
+        } finally {
+          this.usbProbes.delete(timer);
+        }
+      }, delay);
+      this.usbProbes.add(timer);
+    }
+  }
+
+  clearUsbProbes() {
+    for (const timer of this.usbProbes) this.clearTimer(timer);
+    this.usbProbes.clear();
+  }
+
+  cancelDiscovery() {
+    this.clearUsbProbes();
+    this.bleScan?.abort();
+  }
+
   pauseForManualDisconnect() {
+    this.cancelDiscovery();
+    this.manualConnecting = false;
     this.manualPaused = true;
     this.immediateRetryPending = false;
     this.clearScheduledAttempt();
@@ -118,6 +160,8 @@ export class AutoConnectionManager {
   }
 
   beginManualConnect() {
+    this.manualConnecting = true;
+    this.cancelDiscovery();
     this.manualPaused = false;
     this.immediateRetryPending = false;
     this.clearScheduledAttempt();
@@ -125,6 +169,7 @@ export class AutoConnectionManager {
   }
 
   finishManualConnect(connected, transport = null) {
+    this.manualConnecting = false;
     if (connected) {
       this.onConnected(transport);
       if (this.enabled) this.notifyConnected(transport);
@@ -148,6 +193,7 @@ export class AutoConnectionManager {
   }
 
   stop() {
+    this.cancelDiscovery();
     this.destroyed = true;
     this.immediateRetryPending = false;
     this.clearScheduledAttempt();
@@ -159,7 +205,7 @@ export class AutoConnectionManager {
   }
 
   schedule(delay, replace = false) {
-    if (this.destroyed || !this.enabled || this.manualPaused || this.running || this.isConnected()) return;
+    if (this.destroyed || !this.enabled || this.manualPaused || this.manualConnecting || this.running || this.isConnected()) return;
     if (this.timer !== null && !replace) return;
     this.clearScheduledAttempt();
     const milliseconds = Math.max(0, Number(delay) || 0);
@@ -174,7 +220,7 @@ export class AutoConnectionManager {
   }
 
   async attempt() {
-    if (this.destroyed || !this.enabled || this.manualPaused || this.running || this.isConnected()) return false;
+    if (this.destroyed || !this.enabled || this.manualPaused || this.manualConnecting || this.running || this.isConnected()) return false;
     if (this.isBusy()) {
       this.schedule(this.intervalSeconds * 1000);
       return false;
@@ -186,11 +232,20 @@ export class AutoConnectionManager {
     const transports = ["usb", "ble"];
     try {
       for (const transport of transports) {
-        if (this.destroyed || !this.enabled || this.manualPaused || this.isConnected()) return false;
+        if (this.destroyed || !this.enabled || this.manualPaused || this.manualConnecting || this.isConnected()) return false;
         try {
-          const status = transport === "usb"
-            ? await this.restoreUsb()
-            : await this.restoreBle();
+          let status;
+          if (transport === "usb") {
+            status = await this.restoreUsb();
+          } else {
+            // 枚举事件若到达于 USB 查询过程中，直接重新查 USB，避免开启无用扫描。
+            if (this.immediateRetryPending) return false;
+            const controller = this.bleScan = new AbortController();
+            const cancelled = new Promise(resolve =>
+              controller.signal.addEventListener("abort", () => resolve(null), { once:true }));
+            status = await Promise.race([this.restoreBle(controller.signal), cancelled]);
+            if (controller.signal.aborted) return false;
+          }
           if (this.destroyed || !this.enabled || this.manualPaused) {
             if (status?.state === "connected") {
               await Promise.resolve(transport === "usb" ? this.disconnectUsb() : this.disconnectBle()).catch(() => {});
@@ -215,6 +270,7 @@ export class AutoConnectionManager {
       }
       return false;
     } finally {
+      this.bleScan = null;
       this.running = false;
       const retryImmediately = this.immediateRetryPending;
       this.immediateRetryPending = false;

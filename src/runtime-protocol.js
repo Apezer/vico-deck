@@ -51,6 +51,7 @@ const PACKET_CLAUDE_TEXT = 6;
 const PACKET_RGB_SETTINGS = 7;
 const PACKET_BITMAP_SAVE = 8;
 const PACKET_VOICE_SESSION = 9;
+const PACKET_LIVE_MIC = 10;
 const LABEL_BYTES = 16;
 const UNKNOWN_METRIC = 0xff;
 
@@ -233,6 +234,16 @@ export function buildVoiceSessionPacket(enabled) {
   const result = packet(PACKET_VOICE_SESSION);
   result[3] = enabled ? 1 : 0;
   result[4] = enabled ? 1 : 0; // 蓝牙支持定长 Opus 帧，旧固件忽略此字段。
+  result[RUNTIME_PACKET_BYTES - 1] = checksum(result);
+  return result;
+}
+
+/** BLE 实时采音控制：0 停止、1 开始、2 心跳续租。会话号按小端传输。 */
+export function buildLiveMicPacket(action, id) {
+  const result = packet(PACKET_LIVE_MIC);
+  result[3] = action;
+  result[4] = id & 255;
+  result[5] = id >> 8;
   result[RUNTIME_PACKET_BYTES - 1] = checksum(result);
   return result;
 }

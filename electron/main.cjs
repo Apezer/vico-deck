@@ -47,6 +47,7 @@ let speechShortcutRegistered = false;
 let activeSpeechShortcut = "CommandOrControl+Alt+I";
 let pendingDeviceSelection = null;
 let pendingAutomaticBluetoothSelection = null;
+let automaticBleAttempt = null;
 let deviceSelectionSequence = 0;
 let bleBridgeWindow = null;
 let bleBridgeReady = null;
@@ -81,6 +82,7 @@ const defaults = {
   closeToTray: true,
   launchMinimized: false,
   autoConnect: true,
+  autoStartBleMic: false,
   autoConnectIntervalSeconds: 30,
   onlinePresenceEnabled: true,
   lastTransport: null,
@@ -174,7 +176,6 @@ function finishAutomaticBluetoothSelection(deviceId = "") {
 
 function beginAutomaticBluetoothSelection(timeoutMs = 8000) {
   finishAutomaticBluetoothSelection();
-  cancelPendingDeviceSelection();
   const timer = setTimeout(() => finishAutomaticBluetoothSelection(), timeoutMs);
   timer.unref?.();
   pendingAutomaticBluetoothSelection = { callback:null, timer };
@@ -260,35 +261,48 @@ function createBleBridgeWindow() {
       backgroundThrottling: false
     }
   });
-  bleBridgeWindow.webContents.on("select-bluetooth-device", (event, deviceList, callback) => {
+  const bridge = bleBridgeWindow;
+  bridge.webContents.on("select-bluetooth-device", (event, deviceList, callback) => {
     event.preventDefault();
+    if (bridge !== bleBridgeWindow) return callback("");
     if (handleAutomaticBluetoothSelection(deviceList, callback)) return;
     requestDeviceSelection("bluetooth", deviceList, callback);
   });
-  bleBridgeReady = new Promise((resolve, reject) => {
-    bleBridgeWindow.webContents.once("did-finish-load", resolve);
-    bleBridgeWindow.webContents.once("did-fail-load", (_event, code, description) => {
-      reject(new Error(`蓝牙后台窗口加载失败 (${code}): ${description}`));
-    });
+  // USB 可能在页面加载期间就绪。窗口关闭时也要结束等待，并处理被中断的加载。
+  bleBridgeReady = Promise.race([
+    bridge.loadFile(path.join(__dirname, "ble-bridge.html")),
+    new Promise(resolve => bridge.once("closed", resolve))
+  ]);
+  bridge.on("closed", () => {
+    if (bleBridgeWindow !== bridge) return;
+    destroyBleBridgeWindow();
   });
-  bleBridgeWindow.on("closed", () => {
-    bleBridgeWindow = null;
-    bleBridgeReady = null;
-    cancelPendingDeviceSelection();
-  });
-  bleBridgeWindow.loadFile(path.join(__dirname, "ble-bridge.html"));
   return bleBridgeReady;
 }
 
-function destroyBleBridgeWindow() {
-  finishAutomaticBluetoothSelection();
-  cancelPendingDeviceSelection();
-  if (bleBridgeWindow && !bleBridgeWindow.isDestroyed()) bleBridgeWindow.destroy();
+function destroyBleBridgeWindow({ defer = false } = {}) {
+  // 立刻解除旧窗口的所有权；延后销毁时不能复用或误关新建的窗口。
+  const bridge = bleBridgeWindow;
   bleBridgeWindow = null;
   bleBridgeReady = null;
+  automaticBleAttempt?.cancel();
+  automaticBleAttempt = null;
+  finishAutomaticBluetoothSelection();
+  if (pendingDeviceSelection?.type === "bluetooth") cancelPendingDeviceSelection();
+  const dispose = () => {
+    if (bridge && !bridge.isDestroyed()) bridge.destroy();
+  };
+  if (defer) setImmediate(dispose);
+  else dispose();
 }
 
 async function runBleBridgeCommand(request) {
+  // 仅终止同一轮自动发现。无论正在加载、扫描还是发现 GATT 服务，都释放旧窗口。
+  if (request?.type === "cancel-auto-connect") {
+    if (!automaticBleAttempt || automaticBleAttempt.id !== request.attemptId) return false;
+    destroyBleBridgeWindow();
+    return true;
+  }
   const allowedCommands = new Set(["restore", "auto-connect", "connect", "disconnect", "write"]);
   if (!request || !allowedCommands.has(request.type)) throw new Error("蓝牙命令无效");
   if (request.type === "write") {
@@ -301,17 +315,35 @@ async function runBleBridgeCommand(request) {
       })
     };
   }
-  await createBleBridgeWindow();
-  const automatic = request.type === "auto-connect";
-  if (automatic) beginAutomaticBluetoothSelection();
+  const automatic = request.type === "auto-connect" ? { id:request.attemptId } : null;
+  if (automatic && (pendingDeviceSelection || automaticBleAttempt)) return { state:"disconnected" };
+  const ready = createBleBridgeWindow();
+  const bridge = bleBridgeWindow;
+  if (automatic) {
+    // WebContents 被销毁后，原生 GATT 请求不一定会返回，主动结束对应的 IPC。
+    automatic.cancelled = new Promise(resolve => {
+      automatic.cancel = () => resolve({ state:"disconnected" });
+    });
+    automaticBleAttempt = automatic;
+  }
   const serialized = JSON.stringify(request).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
   try {
-    return await bleBridgeWindow.webContents.executeJavaScript(
+    await ready;
+    if (automatic && automaticBleAttempt !== automatic) return { state:"disconnected" };
+    if (bridge !== bleBridgeWindow) {
+      throw new Error("蓝牙连接已取消");
+    }
+    if (automatic) beginAutomaticBluetoothSelection();
+    const result = bridge.webContents.executeJavaScript(
       `window.vicoBleBridge.execute(${serialized})`,
       true
     );
+    return await (automatic ? Promise.race([result, automatic.cancelled]) : result);
   } finally {
-    if (automatic) finishAutomaticBluetoothSelection();
+    if (automatic && automaticBleAttempt === automatic) {
+      automaticBleAttempt = null;
+      finishAutomaticBluetoothSelection();
+    }
   }
 }
 
@@ -363,7 +395,10 @@ function createWindow({ forceShow = false } = {}) {
 
   // 渲染进程崩溃时直接给出可恢复提示。这里只显示本次错误，不创建日志文件，
   // details 仅用于帮助用户截图反馈崩溃原因和退出码。
+  mainWindow.webContents.on("did-start-loading", stopMicServices);
+  mainWindow.webContents.once("destroyed", stopMicServices);
   mainWindow.webContents.on("render-process-gone", async (_event, details) => {
+    stopMicServices();
     if (isQuitting || rendererFailureDialogOpen || details.reason === "clean-exit") return;
     rendererFailureDialogOpen = true;
     try {
@@ -672,6 +707,15 @@ app.on("before-quit", () => {
 });
 
 require("./music/service.cjs").install({ app, ipcMain, window:() => mainWindow });
+const cable = require("./cable.cjs").install({ app, ipcMain, window:() => mainWindow });
+const micTest = require("./cable-test.cjs").install({ app, ipcMain, window:() => mainWindow });
+const cableSetup = require("./cable-setup.cjs").install({ app, ipcMain, window:() => mainWindow });
+
+function stopMicServices() {
+  micTest.stop();
+  cable.stop();
+  cableSetup.stop();
+}
 
 ipcMain.handle("config:get", () => readConfig());
 ipcMain.handle("config:save", (_event, config) => {
@@ -742,8 +786,7 @@ ipcMain.on("ble:bridge-event", (event, value) => {
   if (!bleBridgeWindow || event.sender !== bleBridgeWindow.webContents) return;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("ble:event", value);
   if (value?.type === "unexpected-disconnect") {
-    // 先将断线状态送达界面，再在下一轮事件循环释放旧 WebContents。
-    setImmediate(destroyBleBridgeWindow);
+    destroyBleBridgeWindow({ defer:true });
   }
 });
 ipcMain.handle("claude:status:get", () => latestClaudeStatus);

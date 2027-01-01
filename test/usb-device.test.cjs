@@ -21,7 +21,7 @@ assert.ok(isVicoHidCandidate({ ...ids, productName:"Vico Keyboard" }));
 assert.ok(!isVicoHidCandidate({ ...ids, name:"TinyUSB HID", vendorId:0x303a }));
 assert.ok(!isVicoHidCandidate({ ...ids, name:"Vico Keyboard Microphone" }));
 
-import("../src/device.js").then(({ isVicoUsbDevice }) => {
+import("../src/device.js").then(async ({ isVicoUsbDevice, VicoDevice }) => {
   const reports = [{ reportId:6 }];
   const vendor = { usagePage:0xff00, usage:1, inputReports:reports, outputReports:reports };
   const mic = { ...ids, productName:"TinyUSB HID", collections:[vendor] };
@@ -33,4 +33,21 @@ import("../src/device.js").then(({ isVicoUsbDevice }) => {
     assert.ok(!isVicoUsbDevice({ ...mic, collections:[{ ...vendor, ...invalid }] }));
   }
   console.log("USB HID: keyboard, composite microphone and unrelated device filters passed");
+
+  // USB 刚枚举就消失，分别模拟写入 HELLO 已返回和仍在等待的情况。
+  const usb = new VicoDevice(() => {});
+  for (const sending of [false, true]) {
+    const device = {
+      ...mic, opened:true, addEventListener() {}, removeEventListener() {},
+      sendReport:async () => sending ? new Promise(() => {}) : undefined
+    };
+    const attempt = usb.open(device);
+    await new Promise(resolve => setImmediate(resolve));
+    device.opened = false;
+    usb.handleDisconnect({ device });
+    const timeout = new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(Promise.race([attempt, timeout]), /键盘已断开/);
+    assert.equal(usb.pendingHandshake, null, "断线后必须释放握手状态，允许再次打开设备");
+  }
+  console.log("USB HID: disconnect during HELLO releases the automatic connection attempt");
 }).catch(error => { console.error(error); process.exitCode = 1; });

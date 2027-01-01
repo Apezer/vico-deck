@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle, BatteryMedium, Check, Bluetooth, Calculator, ChevronDown, CircleHelp, Clipboard, Command, Download,
   Eraser, FolderOpen, Gauge, Globe2, Keyboard, Layers3, Mail, Mic, Monitor, Moon, Palette, Pencil,
-  Play, Plus, Power, RefreshCw, Rocket, Save, Settings, SlidersHorizontal, AudioLines,
+  Play, Plus, Power, RefreshCw, Rocket, Save, Settings, SlidersHorizontal, AudioLines, Speech,
   Sparkles, Sun, Trash2, Undo2, Upload, Usb, Volume2, WifiOff, X
 } from "lucide-react";
 import { isVicoUsbDevice, VicoBleDevice, VicoDevice } from "./device";
@@ -11,6 +11,9 @@ import MusicPage from "./music/MusicPage";
 import { normalizeMusicSettings } from "./music/music";
 import { hasMusicShortcut } from "./music/music-shortcut";
 import SpeechPage from "./SpeechPage";
+import MicrophonePage from "./microphone/MicrophonePage";
+import { createMicFeed } from "./microphone/mic-state.js";
+import { BleLiveMic } from "./ble-live-mic.js";
 import FirmwarePage from "./FirmwarePage";
 import SoftwareUpdateDialog, { UpdateAction, UpdateStatus, useSoftwareUpdate } from "./SoftwareUpdate";
 import DeviceConnectionCenter, { ConnectionNotice } from "./DeviceConnectionCenter";
@@ -52,6 +55,7 @@ const fallbackConfig = {
   schemaVersion: 5,
   startAtLogin: false, minimizeToTray: true, closeToTray: true,
   autoConnect: true, autoConnectIntervalSeconds: 30, lastTransport: null,
+  autoStartBleMic: false,
   onlinePresenceEnabled: true,
   speechShortcut: "CommandOrControl+Alt+I",
   oledRuntime: { page:"brand", autoClaude:true },
@@ -235,10 +239,13 @@ function ClaudeCodeIcon({ size = 18 }) {
   </svg>;
 }
 
-function Sidebar({ page, setPage, hasUpdate, onOpenUpdate }) {
-  const items = [
-    ["keys", Keyboard, "按键配置"], ["oled", Monitor, "OLED 显示"], ["rgb", Palette, "RGB 灯光"], ["profiles", Layers3, "配置文件"], ["firmware", Download, "固件升级"],
-    ["music", AudioLines, "音乐律动"], ["claude", ClaudeCodeIcon, "Claude Code"], ["speech", Mic, "语音识别"], ["settings", Settings, "设置"]
+function Sidebar({ page, setPage, hasUpdate, onOpenUpdate, micPhase, onStopMic }) {
+  const devices = [
+    ["keys", Keyboard, "按键配置"], ["oled", Monitor, "OLED 显示"], ["rgb", Palette, "RGB 灯光"],
+    ["microphone", Mic, "麦克风"], ["profiles", Layers3, "配置文件"], ["firmware", Download, "固件升级"]
+  ];
+  const apps = [
+    ["music", AudioLines, "音乐律动"], ["claude", ClaudeCodeIcon, "Claude Code"], ["speech", Speech, "语音识别"], ["settings", Settings, "设置"]
   ];
   const openHelp = () => {
     if (window.vico?.openExternal) {
@@ -257,9 +264,9 @@ function Sidebar({ page, setPage, hasUpdate, onOpenUpdate }) {
     <Brand />
     <nav>
       <p>设备</p>
-      {items.slice(0, 5).map(navButton)}
+      {devices.map(navButton)}
       <p>应用</p>
-      {items.slice(5).map(item => item[0] === "settings" ? (
+      {apps.map(item => item[0] === "settings" ? (
         <div className="settings-nav" key={item[0]}>
           {navButton(item)}
           {hasUpdate && <button type="button" className="update-badge" onClick={onOpenUpdate}
@@ -267,9 +274,11 @@ function Sidebar({ page, setPage, hasUpdate, onOpenUpdate }) {
         </div>
       ) : navButton(item))}
     </nav>
-    <button type="button" className="sidebar-help" onClick={openHelp} aria-label="打开 Vico Keyboard 在线使用说明">
+    {micPhase !== "idle" ? <button type="button" className="sidebar-help wireless-stop" onClick={onStopMic}>
+      <Mic size={17}/><span className="sidebar-help-copy"><b>{micPhase === "live" ? "蓝牙正在采音" : micPhase === "paused" ? "通话麦克风已暂停" : "等待开启麦克风"}</b><span>点击停止</span></span>
+    </button> : <button type="button" className="sidebar-help" onClick={openHelp} aria-label="打开 Vico Keyboard 在线使用说明">
       <CircleHelp size={17}/><span className="sidebar-help-copy"><b>需要帮助？</b><span>查看连接与固件指南</span></span>
-    </button>
+    </button>}
   </aside>;
 }
 
@@ -1209,10 +1218,14 @@ export default function App() {
   const [autoConnection, setAutoConnection] = useState({ state:"idle", intervalSeconds:30, nextAttemptAt:null });
   const deviceRef = useRef(null);
   const bleDeviceRef = useRef(null);
+  const [micFeed] = useState(createMicFeed);
+  const micPhase = useSyncExternalStore(micFeed.subscribe, micFeed.phase);
   const autoConnectionRef = useRef(null);
+  const connectedTransportRef = useRef(null);
   const voiceTransferActiveRef = useRef(false);
   const saveTimer = useRef(null);
   const savedGuide = useRef(null);
+  const savedAutoMic = useRef(false);
   const rgbSyncTimer = useRef(null);
   const lastDeviceProfile = useRef(null);
   const activeOledBitmap = config?.profiles
@@ -1257,9 +1270,18 @@ export default function App() {
       }, nativeRecorder);
     bleDeviceRef.current = new VicoBleDevice(setBleStatus, () => {}, receiveRuntimeSettings,
       event => receiveVoiceEvent("ble", event), input => inputRef.current?.("ble", input));
+    const ble = bleDeviceRef.current;
+    const live = ble.liveMic = new BleLiveMic({
+      cable:window.vico?.cable,
+      send:packet => ble.sendLiveMicControl(packet),
+      onChange:micFeed.publish
+    });
+    const stopLiveMic = () => live.stop();
+    window.addEventListener("pagehide", stopLiveMic);
     autoConnectionRef.current = new AutoConnectionManager({
       restoreUsb:() => deviceRef.current.restore(),
-      restoreBle:() => bleDeviceRef.current.autoConnect(),
+      restoreBle:signal => ble.autoConnect(signal),
+      hasUsb:async () => Boolean(navigator.hid && (await navigator.hid.getDevices()).some(isVicoUsbDevice)),
       disconnectUsb:() => deviceRef.current.disconnect(),
       disconnectBle:() => bleDeviceRef.current.disconnect(),
       isConnected:() => Boolean(deviceRef.current?.device?.opened || bleDeviceRef.current?.sessionActive),
@@ -1279,9 +1301,12 @@ export default function App() {
     ]).then(([saved, autostart, appVersion, initialClaudeStatus, initialHooksState, initialSystemStatus]) => {
       const savedRuntime = saved?.oledRuntime || fallbackConfig.oledRuntime;
       const savedAutoConnectInterval = Number(saved?.autoConnectIntervalSeconds);
+      savedAutoMic.current = saved?.autoStartBleMic === true;
       setConfig({
         ...fallbackConfig,
         ...saved,
+        bleMicGainDb:live.setGainDb(saved?.bleMicGainDb),
+        autoStartBleMic:saved?.autoStartBleMic === true,
         autoConnectIntervalSeconds:AUTO_CONNECT_INTERVALS.includes(savedAutoConnectInterval)
           ? savedAutoConnectInterval
           : fallbackConfig.autoConnectIntervalSeconds,
@@ -1326,6 +1351,9 @@ export default function App() {
       removeClaudeListener?.();
       removeSystemListener?.();
       removeDeviceSelectionListener?.();
+      window.removeEventListener("pagehide", stopLiveMic);
+      live.dispose();
+      ble.removeBridgeListener?.();
       navigator.hid?.removeEventListener("connect", handleUsbAvailable);
       deviceRef.current?.resetMicrophone();
       autoConnectionRef.current?.stop();
@@ -1347,17 +1375,30 @@ export default function App() {
   }, [voiceTransferActive]);
 
   useEffect(() => {
-    if (status.state === "connected") autoConnectionRef.current?.notifyConnected("usb");
-    else if (bleStatus.state === "connected") autoConnectionRef.current?.notifyConnected("ble");
-    else autoConnectionRef.current?.notifyDisconnected();
+    // 只有已连接的链路断开才触发切换；扫描失败、取消和 connecting 不能反复触发重连。
+    const previous = connectedTransportRef.current;
+    const current = status.state === "connected" ? "usb" : bleStatus.state === "connected" ? "ble" : null;
+    connectedTransportRef.current = current;
+    if (current) autoConnectionRef.current?.notifyConnected(current);
+    else if (previous) autoConnectionRef.current?.notifyDisconnected(previous);
   }, [status.state, bleStatus.state, config?.autoConnect]);
 
+  // 不依赖麦克风页是否打开。先完成蓝牙会话登记，且不要与烧录、语音输入抢占设备。
+  const micBusy = voiceTransferActive || nativeRecorder.recording || syncing || animationUploading || firmwareBusy || changingMic;
+  const bleMicConnected = bleStatus.state === "connected" && status.state !== "connected";
+  const bleMicReady = bleStatus.voiceReady === true && !micBusy;
   useEffect(() => {
-    if (!config || voiceTransferActive) return;
+    void bleDeviceRef.current?.liveMic.syncAutoStart(config?.autoStartBleMic, bleMicConnected, bleMicReady);
+  }, [config?.autoStartBleMic, bleMicConnected, bleMicReady]);
+
+  // 本机增益等偏好变化无需触发键盘状态包重发。
+  const configReady = Boolean(config);
+  useEffect(() => {
+    if (!configReady || voiceTransferActive) return;
     const packets = buildRuntimeStatusPackets(claudeStatus, systemStatus);
     deviceRef.current?.writeRuntimePackets(packets).catch(() => {});
     bleDeviceRef.current?.writeRuntimePackets(packets).catch(() => {});
-  }, [config, claudeStatus, systemStatus, status.state, bleStatus.state, voiceTransferActive]);
+  }, [configReady, claudeStatus, systemStatus, status.state, bleStatus.state, voiceTransferActive]);
 
   useEffect(() => {
     if (voiceTransferActive) return;
@@ -1398,14 +1439,18 @@ export default function App() {
     const persist = async () => {
       try {
         const saved = await window.vico?.saveConfig?.(config);
-        if (saved && !cancelled) savedGuide.current = config.onboarding;
+        if (saved && !cancelled) {
+          savedGuide.current = config.onboarding;
+          savedAutoMic.current = config.autoStartBleMic;
+        }
         if (!cancelled) setSaveState(saved ? "saved" : "failed");
       } catch {
         if (!cancelled) setSaveState("failed");
       }
     };
-    // 导航后用户可能立即退出，优先保存引导进度；普通设置仍然防抖。
-    if (config.onboarding && savedGuide.current !== config.onboarding) void persist();
+    // 关闭自动采音或完成引导后用户可能立即退出；普通设置仍然防抖。
+    if (savedAutoMic.current !== config.autoStartBleMic ||
+        (config.onboarding && savedGuide.current !== config.onboarding)) void persist();
     else saveTimer.current = setTimeout(persist, 350);
     return () => { cancelled = true; clearTimeout(saveTimer.current); };
   }, [config]);
@@ -1582,6 +1627,23 @@ export default function App() {
     setToast("Vico 蓝牙状态通道已断开");
     return true;
   };
+  const setLiveMic = async enabled => {
+    const ble = bleDeviceRef.current;
+    if (!enabled) return ble.liveMic.stop();
+    if (micBusy || deviceRef.current.device?.opened) return;
+    // 未连接时沿用蓝牙设备选择器。用户取消选择或改切 USB 均不启动采音。
+    if (!ble.sessionActive && !await connectBle()) return;
+    if (!ble.sessionActive || ble.voiceExclusive || deviceRef.current.device?.opened) return;
+    if (!ble.connectedStatus?.voiceReady) {
+      setToast("蓝牙语音通道尚未就绪，请重新连接小键盘");
+      return;
+    }
+    await ble.liveMic.start();
+  };
+  const changeAutoStartBleMic = enabled => {
+    if (!enabled) bleDeviceRef.current.liveMic.stop();
+    setConfig(current => ({ ...current, autoStartBleMic:enabled }));
+  };
   const saveCustomBitmap = async () => {
     setSavingCustomBitmap(true);
     try {
@@ -1656,7 +1718,8 @@ export default function App() {
   };
 
   return <><GlobalSpeechController/><div className="app-shell">
-    <Sidebar page={page} setPage={setPage} hasUpdate={update.state.hasUpdate} onOpenUpdate={() => setUpdateOpen(true)}/>
+    <Sidebar page={page} setPage={setPage} hasUpdate={update.state.hasUpdate} onOpenUpdate={() => setUpdateOpen(true)}
+      micPhase={micPhase} onStopMic={() => bleDeviceRef.current.liveMic.stop()}/>
     {updateOpen && <SoftwareUpdateDialog update={update} currentVersion={version} onClose={() => setUpdateOpen(false)}/>}
     <main className="main">
       <Header
@@ -1724,10 +1787,18 @@ export default function App() {
         {page === "profiles" && <ProfilesPage config={config} syncStates={syncStates} status={profileDeviceStatus} syncing={syncing} onSelectProfile={selectProfile} onRenameProfile={renameProfile} onSyncCurrent={sync} onSyncAll={syncAll}/>}
         {page === "firmware" && <FirmwarePage onPrepareFlash={prepareFirmwareFlash} onFlashBusy={setFirmwareBusy}/>}
         {page === "claude" && <ClaudePage claudeStatus={claudeStatus} usbStatus={status} bleStatus={bleStatus} hooksState={hooksState} activity={activity} installing={hooksInstalling} onOpenConnection={() => setConnectionCenterOpen(true)} onInstallHooks={installHooks} onSendTest={sendTestStatus}/>}
+        {page === "microphone" && <MicrophonePage usbStatus={status} bleStatus={bleStatus} feed={micFeed}
+          gainDb={config.bleMicGainDb} onGain={value => {
+            const bleMicGainDb = bleDeviceRef.current.liveMic.setGainDb(value);
+            setConfig(current => ({...current, bleMicGainDb}));
+          }}
+          onLiveMic={setLiveMic} autoStart={config.autoStartBleMic} onAutoStart={changeAutoStartBleMic}
+          connecting={bleConnecting || status.state === "connecting"} onChangeNativeMic={changeNativeMic}
+          changingMic={changingMic} locked={micBusy}/>}
         {page === "speech" && <SpeechPage deviceEvent={voiceDeviceEvent} usbStatus={status} bleStatus={bleStatus}
+          wirelessActive={micPhase !== "idle"} changingMic={changingMic} onOpenMicrophone={() => setPage("microphone")}
           onConsumed={event => setVoiceDeviceEvent(current => current === event ? null : current)}
-          onOpenConnection={() => setConnectionCenterOpen(true)} onChangeNativeMic={changeNativeMic}
-          changingMic={changingMic} micLocked={voiceTransferActive || nativeRecorder.recording || syncing || animationUploading}/>}
+          onOpenConnection={() => setConnectionCenterOpen(true)}/>}
         {page === "settings" && <SettingsPage config={config} setConfig={setConfig} version={version} update={update} autoConnection={autoConnection} usbStatus={status} bleStatus={bleStatus} onReplayGuide={tour.replay} onRetryAutoConnection={() => autoConnectionRef.current?.retryNow()}/>}
       </div>
     </main>

@@ -77,33 +77,80 @@ assert.equal(latestTimer(), undefined, "关闭自动连接后应该清理定时�
 
 manager.stop();
 
-// BLE 断线后的第一轮扫描尚未完成时，如果 USB 随后完成枚举，必须记住这次
-// 热插拔事件，并在当前轮结束后立即重试，而不是等待完整的用户设置间隔。
-const availabilityTimers = [];
-let finishBleScan;
-const availabilityManager = new AutoConnectionManager({
-  restoreUsb:async () => ({ state:"disconnected" }),
-  restoreBle:() => new Promise((resolve) => { finishBleScan = resolve; }),
-  isConnected:() => false,
-  setTimer:(callback, delay) => {
-    const timer = { callback, delay, cancelled:false };
-    availabilityTimers.push(timer);
-    return timer;
-  },
-  clearTimer:(timer) => { timer.cancelled = true; }
-});
-availabilityManager.configure({ enabled:true, intervalSeconds:30, lastTransport:"ble" });
-const initialAvailabilityTimer = availabilityTimers.at(-1);
-initialAvailabilityTimer.cancelled = true;
-const activeAttempt = initialAvailabilityTimer.callback();
-await new Promise((resolve) => setTimeout(resolve, 0));
-assert.equal(typeof finishBleScan, "function", "第一轮应已进入蓝牙扫描");
-assert.equal(availabilityManager.notifyTransportAvailable(), true, "USB 枚举事件应被接受");
-finishBleScan({ state:"disconnected" });
-await activeAttempt;
-const immediateAvailabilityTimer = [...availabilityTimers].reverse().find((timer) => !timer.cancelled);
-assert.equal(immediateAvailabilityTimer?.delay, 0, "运行中发现 USB 后应立即开始下一轮连接");
-availabilityManager.stop();
+// 模拟蓝牙物理断开后，Windows 还没有枚举好 USB HID；旧的蓝牙扫描一直不返回。
+function switchingKeyboard() {
+  const timers = [];
+  const transports = [];
+  const attempts = [];
+  let usbReady = false;
+  let scan;
+  const auto = new AutoConnectionManager({
+    restoreUsb:async () => {
+      attempts.push("usb");
+      return { state:usbReady ? "connected" : "disconnected" };
+    },
+    restoreBle:signal => new Promise(resolve => {
+      attempts.push("ble");
+      scan = { signal, resolve };
+    }),
+    hasUsb:async () => usbReady,
+    isConnected:() => transports.length > 0,
+    onConnected:transport => transports.push(transport),
+    setTimer:(callback, delay) => {
+      const timer = { callback, delay };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimer:timer => { timer.cancelled = true; }
+  });
+  const pending = () => timers.filter(timer => !timer.cancelled);
+  const fire = delay => {
+    const timer = pending().find(timer => timer.delay === delay);
+    assert.ok(timer, `应有 ${delay}ms 的任务`);
+    timer.cancelled = true;
+    return timer.callback();
+  };
+  auto.configure({ enabled:true, intervalSeconds:30, lastTransport:"ble" });
+  auto.notifyConnected("ble");
+  auto.notifyDisconnected("ble");
+  return { auto, attempts, transports, pending, fire, ready:() => { usbReady = true; }, get scan() { return scan; } };
+}
 
-console.log("Auto connection passed: priority, interval, manual pause and retry");
+const nextTick = () => new Promise(resolve => setImmediate(resolve));
+for (const eventReceived of [true, false]) {
+  const keyboard = switchingKeyboard();
+  const attempt = keyboard.fire(0);
+  await nextTick();
+  assert.deepEqual(keyboard.attempts, ["usb", "ble"]);
+  assert.deepEqual(keyboard.pending().map(item => item.delay), [200, 500, 1000]);
+  await keyboard.fire(200);
+  assert.equal(keyboard.scan.signal.aborted, false, "尚未发现 USB 时不应打断蓝牙扫描");
+  keyboard.ready();
+  if (eventReceived) keyboard.auto.notifyTransportAvailable();
+  else await keyboard.fire(500);
+  assert.equal(keyboard.scan.signal.aborted, true, "发现 USB 后立刻终止自动蓝牙扫描");
+  await nextTick();
+  await keyboard.fire(0);
+  assert.deepEqual(keyboard.attempts, ["usb", "ble", "usb"], "不等蓝牙扫描返回就应能连接 USB");
+  assert.equal(keyboard.pending().length, 0, "连接后不应再轮询");
+  keyboard.scan.resolve({ state:"connected" });
+  await attempt;
+  assert.deepEqual(keyboard.transports, ["usb"], "旧扫描的结果不得覆盖 USB");
+  keyboard.auto.stop();
+}
+
+for (const cancel of ["pauseForManualDisconnect", "beginManualConnect", "stop"]) {
+  const keyboard = switchingKeyboard();
+  const attempt = keyboard.fire(0);
+  await nextTick();
+  keyboard.ready();
+  const probe = keyboard.fire(200);
+  keyboard.auto[cancel]();
+  await Promise.all([attempt, probe]);
+  assert.equal(keyboard.scan.signal.aborted, true);
+  assert.equal(keyboard.auto.notifyTransportAvailable(), false, cancel);
+  assert.equal(keyboard.pending().length, 0, "已取消的探测不能重新触发自动连接");
+}
+
+console.log("Auto connection passed: priority, interval, manual pause, USB hotplug and delayed enumeration");
 

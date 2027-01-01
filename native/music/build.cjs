@@ -1,4 +1,4 @@
-// 使用系统 .NET Framework 编译两个独立的 Windows 助手，不需要用户安装 SDK。
+// 使用系统 .NET Framework 编译独立的 Windows 助手，不需要用户安装 SDK。
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -7,17 +7,18 @@ const root = process.env.SystemRoot;
 const runtime = path.join(root, "Microsoft.NET/Framework64/v4.0.30319");
 const out = path.join(__dirname, "bin");
 fs.mkdirSync(out, { recursive:true });
-function compile(name, refs = []) {
+function compile(name, refs = [], shared = []) {
   const target = path.join(out, name + ".exe");
-  const source = path.join(__dirname, name + ".cs");
+  const sources = [name, ...shared].map(file => path.join(__dirname, file + ".cs"));
   if (fs.existsSync(target) && fs.statSync(target).mtimeMs >
-      Math.max(fs.statSync(source).mtimeMs, fs.statSync(__filename).mtimeMs)) return;
+      Math.max(...sources.map(file => fs.statSync(file).mtimeMs), fs.statSync(__filename).mtimeMs)) return;
   execFileSync(path.join(runtime, "csc.exe"), [
     "/nologo", "/optimize+", "/platform:x64", "/codepage:65001", "/out:" + target,
-    ...refs.map(file => "/r:" + file), source
+    ...refs.map(file => "/r:" + file), ...sources
   ], { stdio:"inherit", windowsHide:true });
 }
 compile("AudioSpectrum");
+for (const name of ["CableSink", "CableTest"]) compile(name, [], ["AudioEndpoints"]);
 compile("QQSession", [
   "System.Drawing.dll", "System.Web.Extensions.dll",
   path.join(runtime, "System.Runtime.WindowsRuntime.dll"),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { VicoBleDevice } from "../src/device.js";
+import { buildLiveMicPacket } from "../src/runtime-protocol.js";
 import { BLE_PROFILE_MAGIC, PROFILE_COMMAND } from "../src/profile-protocol.js";
 
 const calls = [];
@@ -93,10 +94,41 @@ assert.equal(
   "一套预设必须发送八个按键和旋钮按压绑定"
 );
 
+// 按住说话时仅保留停止和心跳，不同时启动第二路采音。
+assert.equal(statuses.at(-1).voiceReady, true);
+connection.voiceExclusive = true;
+assert.equal(await connection.sendLiveMicControl(buildLiveMicPacket(1, 1234)), false);
+assert.equal(await connection.sendLiveMicControl(buildLiveMicPacket(2, 1234)), true);
+assert.equal(await connection.sendLiveMicControl(buildLiveMicPacket(0, 1234)), true);
+connection.voiceExclusive = false;
+
+// USB 就绪时取消自动连接。即使蓝牙后台刚好完成了发现，也不能再接管设备。
+receiveBridgeEvent({ type:"unexpected-disconnect" });
+let completeDiscovery;
+window.vico.ble.command = async (type, payload) => {
+  calls.push({ type, payload });
+  if (type === "auto-connect") return new Promise(resolve => { completeDiscovery = resolve; });
+  assert.equal(type, "cancel-auto-connect");
+  return true;
+};
+const controller = new AbortController();
+const discovery = connection.autoConnect(controller.signal);
+assert.equal(statuses.at(-1).state, "connecting");
+controller.abort();
+const [start, cancel] = calls.slice(-2);
+assert.equal(start.type, "auto-connect");
+assert.ok(start.payload.attemptId);
+assert.deepEqual(cancel, { type:"cancel-auto-connect", payload:start.payload });
+assert.equal(statuses.at(-1).state, "disconnected");
+completeDiscovery({ state:"connected", name:"Vico Keyboard" });
+assert.equal(await discovery, null);
+assert.equal(connection.sessionActive, false, "被取消的请求不能激活 GATT 会话");
+assert.equal(statuses.at(-1).state, "disconnected");
+
 const bridgeSource = fs.readFileSync(new URL("../electron/ble-bridge.js", import.meta.url), "utf8");
 const mainSource = fs.readFileSync(new URL("../electron/main.cjs", import.meta.url), "utf8");
 assert.match(bridgeSource, /\^vico keyboard\$\/i/, "蓝牙后台必须只接受精确的设备名称");
 assert.match(mainSource, /handleAutomaticBluetoothSelection/, "自动连接必须由主进程静默筛选 Vico Keyboard");
-assert.match(mainSource, /setImmediate\(destroyBleBridgeWindow\)/, "物理断线后必须销毁独立蓝牙窗口");
+assert.match(mainSource, /unexpected-disconnect"\)\s*\{\s*destroyBleBridgeWindow\(\{ defer:true \}\)/, "物理断线后必须释放旧蓝牙窗口");
 
 console.log("BLE reconnect passed: isolated bridge, manual pause and physical-disconnect rebuild");

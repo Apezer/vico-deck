@@ -12,6 +12,7 @@ let tx = null;
 let battery = null;
 let connectedStatus = null;
 let sessionActive = false;
+let writes = Promise.resolve();
 
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const isVicoKeyboard = (candidate) => /^vico keyboard$/i.test(candidate?.name || "");
@@ -26,6 +27,7 @@ function withTimeout(operation, message, timeout = CONNECT_TIMEOUT_MS) {
 }
 
 function removeCharacteristicListeners() {
+  writes = Promise.resolve();
   tx?.removeEventListener("characteristicvaluechanged", handleData);
   battery?.removeEventListener("characteristicvaluechanged", handleBattery);
 }
@@ -80,6 +82,14 @@ async function connectAndDiscover(candidate, { attempts = SERVICE_DISCOVERY_ATTE
   throw new Error("没有发现 Vico 状态服务。请唤醒键盘并重新连接。", { cause:lastError });
 }
 
+// 同一个特征不能并发写。按单条命令串行调度，让采音心跳能穿插在位图分片之间。
+function enqueueWrite(packets) {
+  const target = rx;
+  const result = writes.then(() => target === rx && writePackets(packets));
+  writes = result.catch(() => false);
+  return result;
+}
+
 async function writePackets(packets) {
   if (!sessionActive || !rx || !device?.gatt?.connected) return false;
   for (const bytes of packets) {
@@ -92,6 +102,8 @@ async function writePackets(packets) {
 }
 
 async function open(candidate, connectionOptions = {}) {
+  // 自动连接由调用方按本次命令的返回值更新状态，防止取消后残留事件重新激活会话。
+  const report = event => { if (!connectionOptions.automatic) emit(event); };
   if (!isVicoKeyboard(candidate)) throw new Error("所选设备不是 Vico Keyboard");
 
   // 软件内的“断开”仅暂停会话；物理 GATT 未断开时可快速恢复。
@@ -103,7 +115,7 @@ async function open(candidate, connectionOptions = {}) {
       battery.addEventListener("characteristicvaluechanged", handleBattery);
     }
     sessionActive = true;
-    emit({ type:"connected", status:connectedStatus });
+    report({ type:"connected", status:connectedStatus });
     return connectedStatus;
   }
 
@@ -111,7 +123,7 @@ async function open(candidate, connectionOptions = {}) {
   clearConnectionState();
   device = candidate;
   device.addEventListener("gattserverdisconnected", handleUnexpectedDisconnect);
-  emit({ type:"connecting", name:candidate.name || "Vico Keyboard" });
+  report({ type:"connecting", name:candidate.name || "Vico Keyboard" });
 
   try {
     const { server, service } = await connectAndDiscover(candidate, connectionOptions);
@@ -138,14 +150,14 @@ async function open(candidate, connectionOptions = {}) {
     }
     connectedStatus = { state:"connected", name:candidate.name || "Vico Keyboard", batteryPercent };
     sessionActive = true;
-    emit({ type:"connected", status:connectedStatus });
+    report({ type:"connected", status:connectedStatus });
     return connectedStatus;
   } catch (error) {
     candidate.removeEventListener("gattserverdisconnected", handleUnexpectedDisconnect);
     if (candidate.gatt.connected) candidate.gatt.disconnect();
     clearConnectionState();
     device = null;
-    emit({ type:"disconnected" });
+    report({ type:"disconnected" });
     throw error;
   }
 }
@@ -171,19 +183,11 @@ async function restore(fast = false) {
  */
 async function autoConnect() {
   if (!navigator.bluetooth) return { state:"unsupported" };
-  let selected = null;
-  emit({ type:"connecting", name:"Vico Keyboard" });
-  try {
-    selected = await navigator.bluetooth.requestDevice({
-      filters:[{ name:"Vico Keyboard" }],
-      optionalServices:[SERVICE_UUID, BATTERY_SERVICE_UUID]
-    });
-    return open(selected);
-  } catch (error) {
-    // open() 失败时会自行发送断开事件；扫描阶段没有设备时在这里复位界面。
-    if (!selected) emit({ type:"disconnected" });
-    throw error;
-  }
+  const selected = await navigator.bluetooth.requestDevice({
+    filters:[{ name:"Vico Keyboard" }],
+    optionalServices:[SERVICE_UUID, BATTERY_SERVICE_UUID]
+  });
+  return open(selected, { automatic:true });
 }
 
 async function connect() {
@@ -211,7 +215,7 @@ async function execute(request = {}) {
     case "auto-connect": return autoConnect();
     case "connect": return connect();
     case "disconnect": return disconnect();
-    case "write": return writePackets(request.packets || []);
+    case "write": return enqueueWrite(request.packets || []);
     default: throw new Error("未知的蓝牙桥接命令");
   }
 }

@@ -1,6 +1,30 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vico", {
+  cable: {
+    setup:() => ipcRenderer.invoke("cable:setup"),
+    cancelSetup:() => ipcRenderer.send("cable:setup-cancel"),
+    probe:() => ipcRenderer.invoke("cable:probe"),
+    start:id => ipcRenderer.invoke("cable:start", id),
+    pcm:(id, bytes) => ipcRenderer.send("cable:pcm", id, bytes),
+    stop:id => ipcRenderer.send("cable:stop", id),
+    onLost:callback => {
+      const listener = (_, id) => callback(id);
+      ipcRenderer.on("cable:lost", listener);
+      return () => ipcRenderer.removeListener("cable:lost", listener);
+    }
+  },
+  micTest: {
+    onLevel:callback => {
+      const listener = (_, level) => callback(level);
+      ipcRenderer.on("cable-test:level", listener);
+      return () => ipcRenderer.removeListener("cable-test:level", listener);
+    },
+    outputs:() => ipcRenderer.invoke("cable-test:outputs"),
+    record:source => ipcRenderer.invoke("cable-test:record", source),
+    play:id => ipcRenderer.invoke("cable-test:play", id),
+    stop:() => ipcRenderer.invoke("cable-test:stop")
+  },
   music: {
     watch: options => ipcRenderer.send("music:watch", options),
     control: action => ipcRenderer.send("music:control", action),

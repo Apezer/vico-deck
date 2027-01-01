@@ -437,13 +437,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .speech-computer-card>small { display:block;margin-top:8px;color:#8e956f;font-size:8px;line-height:1.5;text-align:center; }
 .speech-device-line { min-height:38px;margin:18px 0 12px;display:flex;align-items:center;justify-content:center;gap:8px;color:#78828e;font-size:9px; }
 .speech-device-line button { min-height:30px;padding:0 10px;margin-left:5px;display:flex;align-items:center;gap:5px;border:1px solid #36404c;border-radius:5px;background:#171c22;color:#b4bdc8;cursor:pointer; }
-.speech-instruction { width:min(440px,100%);padding:14px 16px;display:flex;align-items:center;gap:12px;text-align:left;border:1px solid #29313a;border-radius:7px;background:#0b0e12; }
-.speech-instruction svg { color:var(--accent); }
-.speech-instruction b,.speech-instruction span { display:block; }
-.speech-instruction b { font-size:11px;color:#e8edf2;margin-bottom:4px; }
-.speech-instruction>div { flex:1; }
-.speech-instruction>div span { font-size:9px;color:#929eab;line-height:1.6; }
-.speech-instruction>.toggle { flex:none; }
+.sidebar-help.wireless-stop,.sidebar-help.wireless-stop b { color:#ff918a;border-color:#803e41; }
 .speech-recognize,.speech-import,.speech-cancel { min-height:36px;margin-top:12px;padding:0 16px;display:flex;align-items:center;gap:7px;justify-content:center; }
 .speech-import { margin-top:8px; }
 .speech-cancel { border:1px solid #633b3f;border-radius:6px;background:rgba(255,82,82,.065);color:#e98a8a;cursor:pointer;transition:border-color .16s ease,background .16s ease,color .16s ease; }

@@ -1,6 +1,6 @@
 {
   "name": "vico-keyboard",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "description": "VicoDeck desktop companion for Vico Keyboard",
   "main": "electron/main.cjs",
   "author": "Vico",
@@ -24,6 +24,7 @@
     "test:ble": "node test/ble-reconnect.test.mjs",
     "test:auto-connect": "node test/auto-connection.test.mjs",
     "test:voice": "node test/voice-protocol.test.mjs",
+    "test:wireless-mic": "node --test test/ble-live-mic.test.mjs test/cable-setup.test.cjs test/cable-test.test.cjs",
     "test:recorder": "node test/recorder-wav.test.mjs && node test/native-voice.test.mjs",
     "test:speech": "node --test test/doubao-service.test.cjs test/doubao-file-streaming-service.test.cjs test/dashscope-provider.test.cjs test/mimo-provider.test.cjs test/speech-manager.test.cjs test/credential-store.test.cjs",
     "test:update": "node test/update-service.test.cjs",
@@ -78,7 +79,7 @@
     ],
     "extraResources": [
       "asserts/vico-keyboard-rounded.ico",
-      { "from": "native/music/bin", "to": "music", "filter": ["QQSession.exe", "AudioSpectrum.exe"] }
+      { "from": "native/music/bin", "to": "music", "filter": ["QQSession.exe", "AudioSpectrum.exe", "CableSink.exe", "CableTest.exe"] }
     ],
     "win": {
       "target": "nsis",
@@ -87,7 +88,7 @@
       "signAndEditExecutable": false
     },
     "releaseInfo": {
-      "releaseNotesFile": "releases/0.2.30/notes.md"
+      "releaseNotesFile": "releases/0.2.31/notes.md"
     },
     "publish": [
       {
